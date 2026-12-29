@@ -19,56 +19,66 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Renders in-AH profitable slot highlights and a floating side panel listing best flips on the current page.
+ * Renders in-AH profitable slot highlights (gold/green), SCAM danger overlays (red),
+ * and a floating side panel listing best flips and detected scams on the current page.
  */
 public final class AuctionOverlayRenderer {
-    // Cached button bounds for the "Open ClickGUI" button inside the AH Side Panel
     private static int guiBtnX = -1, guiBtnY = -1, guiBtnW = 0, guiBtnH = 0;
 
     private AuctionOverlayRenderer() {
     }
 
     /**
-     * Draws colored highlight fills, glowing borders, and compact badges on profitable AH slots.
-     * Called right after AbstractContainerScreen.extractSlots so hover tooltips render cleanly on top.
+     * Draws colored highlight fills and glowing borders on profitable AH slots (Gold/Green)
+     * and pulsing crimson danger boxes on SCAM slots (Red).
      */
     public static void renderSlotHighlights(AbstractContainerScreen<?> screen, GuiGraphicsExtractor g, int leftPos, int topPos) {
         DonutFlipperMod mod = DonutFlipperMod.getInstance();
         if (mod == null) return;
         FlipperConfig cfg = mod.getConfig();
-        if (!cfg.enabled || !cfg.highlightAhSlots) return;
+        if (!cfg.enabled) return;
 
         FlipAnalyzer analyzer = mod.getFlipAnalyzer();
         if (!analyzer.isCurrentlyInAuctionScreen()) return;
 
-        // Subtle pulse for SNIPE deals
         float pulse = (float) (0.72 + 0.28 * Math.sin(System.currentTimeMillis() / 220.0));
+        float fastPulse = (float) (0.65 + 0.35 * Math.sin(System.currentTimeMillis() / 160.0));
 
         for (Slot slot : screen.getMenu().slots) {
             if (slot.container instanceof Inventory) continue;
             FlipAnalyzer.FlipEvaluation eval = analyzer.getSlotEvaluation(slot.index);
-            if (eval == null || !eval.isBuyRecommended()) continue;
+            if (eval == null) continue;
 
             int sx = leftPos + slot.x;
             int sy = topPos + slot.y;
-            int color = eval.tier().color;
-            boolean snipe = eval.tier() == FlipAnalyzer.DealTier.SNIPE;
 
-            float fillAlpha = snipe ? (0.30f * pulse) : 0.22f;
-            float borderAlpha = snipe ? (0.95f * pulse) : 0.85f;
+            if (eval.isScam() && cfg.detectScams && cfg.highlightScamSlots) {
+                int red = FlipAnalyzer.DealTier.SCAM.color;
+                // Pulsing red danger wash + thick crimson border
+                g.fill(sx, sy, sx + 16, sy + 16, ColorUtil.withAlpha(red, 0.36f * fastPulse));
+                g.outline(sx - 1, sy - 1, 18, 18, ColorUtil.withAlpha(red, 0.96f * fastPulse));
 
-            // Highlight background tint + 1px crisp frame
-            g.fill(sx, sy, sx + 16, sy + 16, ColorUtil.withAlpha(color, fillAlpha));
-            g.outline(sx - 1, sy - 1, 18, 18, ColorUtil.withAlpha(color, borderAlpha));
+                // Corner danger exclamation pip ("!")
+                g.fill(sx + 10, sy, sx + 16, sy + 7, ColorUtil.withAlpha(0x16070B, 0.92f));
+                g.fill(sx + 12, sy + 1, sx + 14, sy + 4, ColorUtil.withAlpha(0xFF4D6D, 1.0f));
+                g.fill(sx + 12, sy + 5, sx + 14, sy + 6, ColorUtil.withAlpha(0xFF4D6D, 1.0f));
+            } else if (eval.isBuyRecommended() && cfg.highlightAhSlots) {
+                int color = eval.tier().color;
+                boolean snipe = eval.tier() == FlipAnalyzer.DealTier.SNIPE;
+                float fillAlpha = snipe ? (0.30f * pulse) : 0.22f;
+                float borderAlpha = snipe ? (0.95f * pulse) : 0.85f;
 
-            // Corner indicator pip (gold star/dot for SNIPE, emerald dot for BUY)
-            g.fill(sx, sy, sx + 5, sy + 5, ColorUtil.withAlpha(0x0B0E16, 0.85f));
-            g.fill(sx + 1, sy + 1, sx + 4, sy + 4, ColorUtil.withAlpha(ColorUtil.brighten(color, 0.2f), 1.0f));
+                g.fill(sx, sy, sx + 16, sy + 16, ColorUtil.withAlpha(color, fillAlpha));
+                g.outline(sx - 1, sy - 1, 18, 18, ColorUtil.withAlpha(color, borderAlpha));
+
+                g.fill(sx, sy, sx + 5, sy + 5, ColorUtil.withAlpha(0x0B0E16, 0.85f));
+                g.fill(sx + 1, sy + 1, sx + 4, sy + 4, ColorUtil.withAlpha(ColorUtil.brighten(color, 0.2f), 1.0f));
+            }
         }
     }
 
     /**
-     * Draws a sleek side panel next to the Auction House GUI showing live profitable flips on this page.
+     * Draws a sleek side panel next to the Auction House GUI showing live flips and SCAM warnings on this page.
      */
     public static void renderSidePanel(AbstractContainerScreen<?> screen, GuiGraphicsExtractor g, int leftPos, int topPos, int imageWidth, int imageHeight) {
         guiBtnX = -1;
@@ -87,14 +97,18 @@ public final class AuctionOverlayRenderer {
         float bgAlpha = cfg.backgroundOpacity / 100.0f;
 
         List<FlipAnalyzer.FlipEvaluation> flips = analyzer.getCurrentPageFlips();
+        List<FlipAnalyzer.FlipEvaluation> scams = analyzer.getCurrentPageScams();
+
         int screenW = g.guiWidth();
         int screenH = g.guiHeight();
 
-        int panelW = 166;
-        int maxRows = Math.min(5, flips.size());
-        int panelH = 54 + (maxRows == 0 ? 34 : maxRows * 34) + 26;
+        int panelW = 172;
+        int maxFlipRows = Math.min(4, flips.size());
+        int maxScamRows = Math.min(3, scams.size());
+        int flipsBlockH = maxFlipRows == 0 ? 28 : maxFlipRows * 34;
+        int scamsBlockH = maxScamRows == 0 ? 0 : (16 + maxScamRows * 30);
+        int panelH = 44 + flipsBlockH + scamsBlockH + 26;
 
-        // Place panel to the right of the AH GUI if space permits, else left
         int px = leftPos + imageWidth + 8;
         if (px + panelW > screenW - 6) {
             px = leftPos - panelW - 8;
@@ -106,28 +120,39 @@ public final class AuctionOverlayRenderer {
 
         UiDraw.drawShadow(g, px, py, panelW, panelH, 6, 5);
         UiDraw.fillRounded(g, px, py, panelW, panelH, 6, ColorUtil.withAlpha(theme.bgBase, bgAlpha));
-        UiDraw.outlineRounded(g, px, py, panelW, panelH, 6, ColorUtil.withAlpha(theme.border, 0.90f));
-        g.fill(px + 6, py, px + panelW - 6, py + 1, ColorUtil.withAlpha(accent, 0.85f));
+        UiDraw.outlineRounded(g, px, py, panelW, panelH, 6, ColorUtil.withAlpha(!scams.isEmpty() ? 0xFF2E4C : theme.border, 0.90f));
+        g.fill(px + 6, py, px + panelW - 6, py + 1, ColorUtil.withAlpha(!scams.isEmpty() ? 0xFF2E4C : accent, 0.85f));
 
-        // Header
+        // Header + BUY / SCAM badges
         g.text(font, "DONUT FLIPPER", px + 9, py + 8, ColorUtil.withAlpha(theme.textPrimary, 1.0f), false);
-        String countBadge = flips.size() + " BUY";
-        int badgeColor = flips.isEmpty() ? theme.textMuted : 0x10B981;
-        int cbW = font.width(countBadge) + 8;
-        UiDraw.fillRounded(g, px + panelW - cbW - 8, py + 6, cbW, 12, 3, ColorUtil.withAlpha(badgeColor, 0.22f));
-        g.text(font, countBadge, px + panelW - cbW - 4, py + 8, ColorUtil.withAlpha(ColorUtil.brighten(badgeColor, 0.2f), 1.0f), false);
 
-        String sub = "Scanned " + analyzer.getCurrentPageListingCount() + " listings • " + cfg.valuationMode.label;
+        int badgeRight = px + panelW - 8;
+        if (!scams.isEmpty()) {
+            String scamTag = scams.size() + " SCAM";
+            int sw = font.width(scamTag) + 6;
+            UiDraw.fillRounded(g, badgeRight - sw, py + 6, sw, 12, 3, ColorUtil.withAlpha(0xFF2E4C, 0.28f));
+            g.text(font, scamTag, badgeRight - sw + 3, py + 8, ColorUtil.withAlpha(0xFF6B81, 1.0f), false);
+            badgeRight -= sw + 4;
+        }
+
+        String buyTag = flips.size() + " BUY";
+        int buyColor = flips.isEmpty() ? theme.textMuted : 0x10B981;
+        int bw = font.width(buyTag) + 6;
+        UiDraw.fillRounded(g, badgeRight - bw, py + 6, bw, 12, 3, ColorUtil.withAlpha(buyColor, 0.22f));
+        g.text(font, buyTag, badgeRight - bw + 3, py + 8, ColorUtil.withAlpha(ColorUtil.brighten(buyColor, 0.2f), 1.0f), false);
+
+        String sub = "Scanned " + analyzer.getCurrentPageListingCount() + " items • " + cfg.valuationMode.label;
         UiDraw.drawClippedText(g, font, sub, px + 9, py + 21, panelW - 18, ColorUtil.withAlpha(theme.textMuted, 0.9f));
 
-        g.fill(px + 8, py + 34, px + panelW - 8, py + 35, ColorUtil.withAlpha(theme.border, 0.65f));
+        g.fill(px + 8, py + 33, px + panelW - 8, py + 34, ColorUtil.withAlpha(theme.border, 0.65f));
 
-        int ry = py + 40;
+        int ry = py + 39;
         if (flips.isEmpty()) {
-            g.text(font, "No profitable flips on", px + 10, ry + 4, ColorUtil.withAlpha(theme.textMuted, 0.9f), false);
-            g.text(font, "this page yet.", px + 10, ry + 15, ColorUtil.withAlpha(theme.textMuted, 0.75f), false);
+            g.text(font, "No profitable flips on", px + 10, ry + 2, ColorUtil.withAlpha(theme.textMuted, 0.9f), false);
+            g.text(font, "this page yet.", px + 10, ry + 13, ColorUtil.withAlpha(theme.textMuted, 0.72f), false);
+            ry += 28;
         } else {
-            for (int i = 0; i < maxRows; i++) {
+            for (int i = 0; i < maxFlipRows; i++) {
                 FlipAnalyzer.FlipEvaluation eval = flips.get(i);
                 AuctionParser.AuctionListing l = eval.listing();
                 int tierColor = eval.tier().color;
@@ -151,21 +176,46 @@ public final class AuctionOverlayRenderer {
             }
         }
 
+        // Scams warning section on this page
+        if (maxScamRows > 0) {
+            g.text(font, "⚠ SCAMS ON THIS PAGE", px + 9, ry + 3, ColorUtil.withAlpha(0xFF4D6D, 1.0f), false);
+            ry += 14;
+            for (int i = 0; i < maxScamRows; i++) {
+                FlipAnalyzer.FlipEvaluation scam = scams.get(i);
+                AuctionParser.AuctionListing l = scam.listing();
+
+                UiDraw.fillRounded(g, px + 7, ry, panelW - 14, 26, 4, ColorUtil.withAlpha(0x2B0E16, 0.90f));
+                UiDraw.outlineRounded(g, px + 7, ry, panelW - 14, 26, 4, ColorUtil.withAlpha(0xFF2E4C, 0.78f));
+
+                g.item(l.stack(), px + 10, ry + 5);
+
+                String title = l.displayName();
+                UiDraw.drawClippedText(g, font, title, px + 30, ry + 3, panelW - 42, ColorUtil.withAlpha(0xFFD6DE, 1.0f));
+
+                String multInfo = scam.priceMultiplier() >= 1.5
+                        ? (PriceFormat.format(l.totalPrice()) + " (" + String.format(Locale.US, "%,.0fx", scam.priceMultiplier()) + "!)")
+                        : "Fake / Bait Item!";
+                UiDraw.drawClippedText(g, font, multInfo, px + 30, ry + 14, panelW - 42, ColorUtil.withAlpha(0xFF6B81, 1.0f));
+
+                ry += 30;
+            }
+        }
+
         // Bottom button: Open ClickGUI
         int bx = px + 8;
         int by = py + panelH - 22;
-        int bw = panelW - 16;
+        int btnW = panelW - 16;
         int bh = 16;
-        boolean hovered = UiDraw.isHovered(g.mouseX(), g.mouseY(), bx, by, bw, bh);
+        boolean hovered = UiDraw.isHovered(g.mouseX(), g.mouseY(), bx, by, btnW, bh);
 
-        UiDraw.fillRounded(g, bx, by, bw, bh, 4, ColorUtil.withAlpha(hovered ? accent : theme.bgCard, hovered ? 0.30f : 0.92f));
-        UiDraw.outlineRounded(g, bx, by, bw, bh, 4, ColorUtil.withAlpha(hovered ? accent : theme.border, 0.85f));
-        g.centeredText(font, "Open ClickGUI [" + mod.getOpenGuiKeyName() + "]", bx + bw / 2, by + 4,
+        UiDraw.fillRounded(g, bx, by, btnW, bh, 4, ColorUtil.withAlpha(hovered ? accent : theme.bgCard, hovered ? 0.30f : 0.92f));
+        UiDraw.outlineRounded(g, bx, by, btnW, bh, 4, ColorUtil.withAlpha(hovered ? accent : theme.border, 0.85f));
+        g.centeredText(font, "Open ClickGUI [" + mod.getOpenGuiKeyName() + "]", bx + btnW / 2, by + 4,
                 ColorUtil.withAlpha(hovered ? 0xFFFFFF : theme.textPrimary, 1.0f));
 
         guiBtnX = bx;
         guiBtnY = by;
-        guiBtnW = bw;
+        guiBtnW = btnW;
         guiBtnH = bh;
     }
 

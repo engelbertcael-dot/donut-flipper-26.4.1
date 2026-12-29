@@ -56,7 +56,7 @@ public class DonutFlipperMod implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         instance = this;
-        LOGGER.info("Initializing DonutFlipper 1.0.0 for Minecraft 26.4.1 (DonutSMP AH Flipper)");
+        LOGGER.info("Initializing DonutFlipper 1.1.0 for Minecraft 26.4.1 (DonutSMP AH Flipper + Scam Detector)");
 
         config = FlipperConfig.load();
         marketDatabase = new MarketDatabase();
@@ -121,6 +121,10 @@ public class DonutFlipperMod implements ClientModInitializer {
                     sendDealsSummary(ctx.getSource());
                     return 1;
                 }))
+                .then(ClientCommands.literal("scams").executes(ctx -> {
+                    sendScamsSummary(ctx.getSource());
+                    return 1;
+                }))
                 .then(ClientCommands.literal("clear").executes(ctx -> {
                     flipAnalyzer.clearSessionDeals();
                     alertManager.clearToasts();
@@ -140,7 +144,7 @@ public class DonutFlipperMod implements ClientModInitializer {
                     flipAnalyzer.injectDemoDeals();
                     ctx.getSource().sendFeedback(Component.literal("[DonutFlipper] ")
                             .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
-                            .append(Component.literal("Injected 3 demo flip deals — press " + getOpenGuiKeyName() + " to view them in the ClickGUI!")
+                            .append(Component.literal("Injected 3 demo flips + 1 $20M Totem SCAM — press " + getOpenGuiKeyName() + " to view in ClickGUI!")
                                     .withStyle(ChatFormatting.GREEN)));
                     return 1;
                 }));
@@ -166,6 +170,28 @@ public class DonutFlipperMod implements ClientModInitializer {
                     .append(Component.literal(" @ " + PriceFormat.format(l.totalPrice())).withStyle(ChatFormatting.YELLOW))
                     .append(Component.literal(" → " + PriceFormat.formatSigned(eval.netProfit())
                             + String.format(Locale.US, " (+%.0f%%)", eval.roiPercent())).withStyle(ChatFormatting.GREEN)));
+        }
+    }
+
+    private void sendScamsSummary(FabricClientCommandSource source) {
+        List<FlipAnalyzer.FlipEvaluation> scams = flipAnalyzer.getSessionScams();
+        if (scams.isEmpty()) {
+            source.sendFeedback(Component.literal("[DonutFlipper] ")
+                    .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+                    .append(Component.literal("No scams flagged yet this session.").withStyle(ChatFormatting.GRAY)));
+            return;
+        }
+        source.sendFeedback(Component.literal("[DonutFlipper] ⚠ Flagged Scams (" + scams.size() + " total):")
+                .withStyle(ChatFormatting.RED, ChatFormatting.BOLD));
+        int limit = Math.min(5, scams.size());
+        for (int i = 0; i < limit; i++) {
+            FlipAnalyzer.FlipEvaluation scam = scams.get(i);
+            AuctionParser.AuctionListing l = scam.listing();
+            source.sendFeedback(Component.literal(" • [SCAM] ")
+                    .withStyle(ChatFormatting.RED, ChatFormatting.BOLD)
+                    .append(Component.literal(l.displayName()).withStyle(ChatFormatting.WHITE))
+                    .append(Component.literal(" @ " + PriceFormat.format(l.totalPrice())).withStyle(ChatFormatting.RED))
+                    .append(Component.literal(" — " + scam.scamReason()).withStyle(ChatFormatting.YELLOW)));
         }
     }
 

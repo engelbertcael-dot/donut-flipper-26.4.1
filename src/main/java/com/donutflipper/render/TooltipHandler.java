@@ -34,6 +34,24 @@ public final class TooltipHandler {
 
             AuctionParser.AuctionListing listing = eval.listing();
             lines.add(Component.empty());
+
+            if (eval.isScam()) {
+                lines.add(Component.literal("━━━ ⚠ SCAM WARNING ⚠ ━━━").withStyle(ChatFormatting.RED, ChatFormatting.BOLD));
+                lines.add(Component.literal("✖ DO NOT BUY THIS LISTING!").withStyle(ChatFormatting.RED, ChatFormatting.BOLD));
+                if (eval.scamReason() != null && !eval.scamReason().isEmpty()) {
+                    lines.add(Component.literal(eval.scamReason()).withStyle(ChatFormatting.YELLOW));
+                }
+                if (eval.estimatedTotalResale() > 0) {
+                    lines.add(Component.literal("Normal Value: ").withStyle(ChatFormatting.GRAY)
+                            .append(Component.literal(PriceFormat.format(eval.estimatedTotalResale())).withStyle(ChatFormatting.AQUA))
+                            .append(Component.literal("  vs Listed: ").withStyle(ChatFormatting.GRAY))
+                            .append(Component.literal(PriceFormat.format(listing.totalPrice())).withStyle(ChatFormatting.RED, ChatFormatting.BOLD)));
+                }
+                lines.add(Component.literal("Detected by: ").withStyle(ChatFormatting.DARK_GRAY)
+                        .append(Component.literal(eval.sourceLabel()).withStyle(ChatFormatting.GRAY)));
+                return;
+            }
+
             lines.add(Component.literal("━━━ DonutFlipper ━━━").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
 
             if (eval.tier() == FlipAnalyzer.DealTier.UNKNOWN) {

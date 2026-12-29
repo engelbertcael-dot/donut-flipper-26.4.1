@@ -1,8 +1,14 @@
-# DonutFlipper (Minecraft 26.4.1 Fabric)
+# DonutFlipper v1.1.0 (Minecraft 26.4.1 Fabric)
 
-A client-side **DonutSMP Auction House (`/ah`) flip detector & price analyzer** for Minecraft **26.4.1** (Fabric) with a modern, easily navigable 4-tab **ClickGUI**.
+A client-side **DonutSMP Auction House (`/ah`) flip detector, scam protector & price analyzer** for Minecraft **26.4.1** (Fabric) with a modern, easily navigable 4-tab **ClickGUI**.
 
 ## Features
+
+- **Scam Protection (New in v1.1.0):**
+  - **K/M/B Suffix-Bait & Overcharge Detection:** Instantly compares every `/ah` listing against both **same-page peer prices** (works on the very first `/ah` page you open!) and auto-learned market medians. If most Totems are `$20K` and one is listed for `$20M` (`1,000x`), it is immediately flagged as a **K/M/B Suffix-Bait SCAM**!
+  - **Fake Renamed Item & Empty Shulker Detection:** Catches renamed junk pretending to be Spawners, Elytras, Heavy Cores, Dragon Eggs, God Apples, Beacons, Totems, or Netherite, as well as empty Shulker Boxes disguised as "MAX KIT" / "FULL STASH".
+  - **Impossible-to-Miss Red Warnings:** Pulsing crimson red slot borders with `!` warning pips inside `/ah`, red tooltip banners (`⚠ SCAM WARNING — DO NOT BUY!`), red AH side panel scam list, low bass warning sound, chat alert, HUD toast, and a `Scams` filter inside the ClickGUI.
+  - **Market Outlier Guard:** Scam prices are automatically excluded from auto-learned market history so scammers can never skew your averages.
 
 - **Hybrid Price Checking (No API Key Required):**
   - **Built-in Valuable Item Watchlist:** Pre-loaded with high-value DonutSMP flip targets (Elytra, Heavy Core, Mace, Spawners by mob type, Netherite Ingots/Blocks, Ancient Debris, Shulker Boxes, Beacons, Totems, Enchanted Golden Apples, Mending/Wind Burst books, etc.). Click any **Max Buy** or **Est Sell** box in the ClickGUI to type shorthand prices like `450m`, `12.5k`, or `1.2b`.
@@ -25,12 +31,13 @@ A client-side **DonutSMP Auction House (`/ah`) flip detector & price analyzer** 
 - `/df` or `/donutflipper` — Open the ClickGUI
 - `/df toggle` — Enable/disable the AH scanner
 - `/df deals` — Print top session flips in chat
-- `/df clear` — Clear current session flip history
+- `/df scams` — Print flagged scams from this session in chat
+- `/df clear` — Clear current session flip & scam history
 - `/df resetmarket` — Clear auto-learned AH market history
-- `/df test` — Inject demo flip deals to preview alerts & the ClickGUI
+- `/df test` — Inject demo flips + a `$20M` Totem scam to preview alerts & the ClickGUI
 
 ## Installation
 
 1. Install **Fabric Loader `0.20.1+`** and **Fabric API (`0.170.1+26.4.1`)** for **Minecraft `26.4.1`** (Java 25+).
-2. Drop `build/libs/donut-flipper-1.0.0.jar` into your `.minecraft/mods/` folder.
+2. Drop `donut-flipper-1.1.0.jar` from **Releases** into your `.minecraft/mods/` folder.
 3. Press **Right Shift** (or type `/df` in chat) to open the ClickGUI.

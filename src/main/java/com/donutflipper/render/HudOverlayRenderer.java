@@ -46,9 +46,19 @@ public final class HudOverlayRenderer {
         if (cfg.showHudPill) {
             String title = "DONUT FLIPPER";
             int dealCount = mod.getFlipAnalyzer().getSessionDeals().size();
-            String status = cfg.enabled
-                    ? (dealCount > 0 ? (dealCount + " Flips") : "Watching AH")
-                    : "PAUSED";
+            int scamCount = mod.getFlipAnalyzer().getSessionScams().size();
+            String status;
+            if (!cfg.enabled) {
+                status = "PAUSED";
+            } else if (dealCount > 0 && scamCount > 0) {
+                status = dealCount + " Flips • " + scamCount + " Scam";
+            } else if (dealCount > 0) {
+                status = dealCount + " Flips";
+            } else if (scamCount > 0) {
+                status = scamCount + " Scams Flagged";
+            } else {
+                status = "Watching AH";
+            }
             String keyHint = "[" + mod.getOpenGuiKeyName() + "]";
 
             int padX = 7;
@@ -64,7 +74,7 @@ public final class HudOverlayRenderer {
             int tx = x + padX + 2;
             g.text(font, title, tx, y + 5, ColorUtil.withAlpha(theme.textPrimary, 1.0f), false);
             tx += font.width(title) + 6;
-            int statusColor = !cfg.enabled ? 0xEF4444 : (dealCount > 0 ? 0x10B981 : ColorUtil.brighten(accent, 0.25f));
+            int statusColor = !cfg.enabled ? 0xEF4444 : (dealCount > 0 ? 0x10B981 : (scamCount > 0 ? 0xFF4D6D : ColorUtil.brighten(accent, 0.25f)));
             g.text(font, status, tx, y + 5, ColorUtil.withAlpha(statusColor, 1.0f), false);
             tx += font.width(status) + 6;
             g.text(font, keyHint, tx, y + 5, ColorUtil.withAlpha(theme.textMuted, 0.85f), false);
@@ -111,12 +121,19 @@ public final class HudOverlayRenderer {
                     UiDraw.drawClippedText(g, font, itemLabel, tx + 36 + badgeW, ty + 8, toastW - 42 - badgeW,
                             ColorUtil.withAlpha(theme.textPrimary, alpha));
 
-                    // Profit line
-                    String buyText = "Buy " + PriceFormat.format(listing.totalPrice());
-                    String profitText = PriceFormat.formatSigned(eval.netProfit()) + String.format(Locale.US, " (+%.0f%%)", eval.roiPercent());
-                    g.text(font, buyText, tx + 32, ty + 24, ColorUtil.withAlpha(theme.textMuted, alpha), false);
-                    int pw = font.width(profitText);
-                    g.text(font, profitText, tx + toastW - pw - 8, ty + 24, ColorUtil.withAlpha(0x34D399, alpha), false);
+                    // Bottom detail line (Scam warning vs Profit summary)
+                    if (eval.isScam()) {
+                        String scamMsg = eval.scamReason() != null && !eval.scamReason().isEmpty()
+                                ? eval.scamReason()
+                                : ("DO NOT BUY — Listed " + PriceFormat.format(listing.totalPrice()));
+                        UiDraw.drawClippedText(g, font, scamMsg, tx + 32, ty + 24, toastW - 40, ColorUtil.withAlpha(0xFF6B81, alpha));
+                    } else {
+                        String buyText = "Buy " + PriceFormat.format(listing.totalPrice());
+                        String profitText = PriceFormat.formatSigned(eval.netProfit()) + String.format(Locale.US, " (+%.0f%%)", eval.roiPercent());
+                        g.text(font, buyText, tx + 32, ty + 24, ColorUtil.withAlpha(theme.textMuted, alpha), false);
+                        int pw = font.width(profitText);
+                        g.text(font, profitText, tx + toastW - pw - 8, ty + 24, ColorUtil.withAlpha(0x34D399, alpha), false);
+                    }
 
                     // Progress bar at bottom
                     float life = Math.clamp(rem / (float) (toast.expiresAtMs() - toast.createdAtMs()), 0.0f, 1.0f);

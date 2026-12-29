@@ -221,11 +221,22 @@ public class MarketDatabase {
 
     /**
      * Records a scanned auction listing if this exact listing signature has not already been seen this session.
+     * Refuses to record obvious scam/outlier prices so scammers cannot poison learned market medians.
      */
-    public void recordObservation(AuctionParser.AuctionListing listing) {
+    public void recordObservation(AuctionParser.AuctionListing listing, boolean flaggedAsScam) {
         if (listing == null || listing.unitPrice() <= 0) return;
+        if (flaggedAsScam) return;
         // Skip filled shulkers from polluting base empty shulker market prices
         if (listing.filledShulker()) return;
+
+        // Guard against extreme scam spikes poisoning existing market baselines
+        MarketRecord existing = marketRecords.get(listing.marketKey());
+        if (existing != null && existing.sampleCount() >= 2) {
+            double med = existing.getMarketMedian();
+            if (med > 0 && listing.unitPrice() >= med * 5.0) {
+                return;
+            }
+        }
 
         if (!seenListingSignatures.add(listing.signature())) {
             return;

@@ -62,7 +62,8 @@ public class ClickGuiScreen extends Screen {
         ALL("All"),
         SNIPES("Snipes"),
         BUY("Buy"),
-        WATCHLIST("Watchlist");
+        WATCHLIST("Watchlist"),
+        SCAMS("Scams");
 
         final String label;
 
@@ -400,6 +401,7 @@ public class ClickGuiScreen extends Screen {
         DonutFlipperMod mod = DonutFlipperMod.getInstance();
         FlipAnalyzer analyzer = mod.getFlipAnalyzer();
         List<FlipAnalyzer.FlipEvaluation> allDeals = analyzer.getSessionDeals();
+        List<FlipAnalyzer.FlipEvaluation> allScams = analyzer.getSessionScams();
 
         int pad = 12;
         int curY = y + 10;
@@ -413,25 +415,27 @@ public class ClickGuiScreen extends Screen {
         drawKpiCard(g, x + pad, curY, kpiW, kpiH, "Flips Found", String.valueOf(allDeals.size()), 0x10B981, theme, open);
         drawKpiCard(g, x + pad + (kpiW + gap), curY, kpiW, kpiH, "Best Profit",
                 best != null ? PriceFormat.formatSigned(best.netProfit()) : "$0", 0xF5A623, theme, open);
-        drawKpiCard(g, x + pad + (kpiW + gap) * 2, curY, kpiW, kpiH, "AH Learned",
+        drawKpiCard(g, x + pad + (kpiW + gap) * 2, curY, kpiW, kpiH, "Scams Caught",
+                String.valueOf(allScams.size()), 0xFF2E4C, theme, open);
+        drawKpiCard(g, x + pad + (kpiW + gap) * 3, curY, kpiW, kpiH, "AH Learned",
                 mod.getMarketDatabase().getTrackedMarketCount() + " items", 0x38BDF8, theme, open);
-        drawKpiCard(g, x + pad + (kpiW + gap) * 3, curY, kpiW, kpiH, "Est. Potential",
-                PriceFormat.format(analyzer.getTotalSessionProfitPotential()), 0xC06CFF, theme, open);
 
         curY += kpiH + 10;
 
         // 2. Filter Bar (Search + Tier Pills + Clear)
-        int searchW = 148;
-        drawTextInput(g, x + pad, curY, searchW, 20, TextFieldId.SEARCH, searchQuery, "Search deals...", theme, accent, open, mx, my);
+        int searchW = 126;
+        drawTextInput(g, x + pad, curY, searchW, 20, TextFieldId.SEARCH, searchQuery, "Search...", theme, accent, open, mx, my);
 
-        int px = x + pad + searchW + 6;
+        int px = x + pad + searchW + 5;
         for (DealFilter f : DealFilter.values()) {
-            int pw = font.width(f.label) + 12;
+            String pillLabel = f == DealFilter.SCAMS && !allScams.isEmpty() ? ("Scams (" + allScams.size() + ")") : f.label;
+            int pw = font.width(pillLabel) + 10;
             boolean sel = dealFilter == f;
             boolean hov = UiDraw.isHovered(mx, my, px, curY, pw, 20);
-            UiDraw.fillRounded(g, px, curY, pw, 20, 4, ColorUtil.withAlpha(sel ? accent : theme.bgCard, (sel ? 0.25f : (hov ? 0.9f : 0.72f)) * open));
-            UiDraw.outlineRounded(g, px, curY, pw, 20, 4, ColorUtil.withAlpha(sel ? accent : theme.border, 0.75f * open));
-            g.centeredText(font, f.label, px + pw / 2, curY + 6, ColorUtil.withAlpha(sel ? theme.textPrimary : theme.textMuted, open));
+            int pillAccent = f == DealFilter.SCAMS ? 0xFF2E4C : accent;
+            UiDraw.fillRounded(g, px, curY, pw, 20, 4, ColorUtil.withAlpha(sel ? pillAccent : theme.bgCard, (sel ? 0.25f : (hov ? 0.9f : 0.72f)) * open));
+            UiDraw.outlineRounded(g, px, curY, pw, 20, 4, ColorUtil.withAlpha(sel ? pillAccent : (f == DealFilter.SCAMS && !allScams.isEmpty() ? 0xFF2E4C : theme.border), 0.75f * open));
+            g.centeredText(font, pillLabel, px + pw / 2, curY + 6, ColorUtil.withAlpha(sel ? theme.textPrimary : (f == DealFilter.SCAMS && !allScams.isEmpty() ? 0xFF6B81 : theme.textMuted), open));
             DealFilter target = f;
             hitRects.add(new HitRect(px, curY, pw, 20, () -> {
                 dealFilter = target;
@@ -440,7 +444,7 @@ public class ClickGuiScreen extends Screen {
             px += pw + 4;
         }
 
-        int clearW = 44;
+        int clearW = 42;
         int clearX = x + w - pad - clearW;
         boolean clearHov = UiDraw.isHovered(mx, my, clearX, curY, clearW, 20);
         UiDraw.fillRounded(g, clearX, curY, clearW, 20, 4, ColorUtil.withAlpha(clearHov ? 0xEF4444 : theme.bgCard, (clearHov ? 0.28f : 0.75f) * open));
@@ -453,13 +457,25 @@ public class ClickGuiScreen extends Screen {
 
         curY += 28;
 
-        // 3. Scrollable Deal List
+        // 3. Scrollable Deal & Scam List
         int listY = curY;
         int listH = (y + h) - listY - 8;
 
+        List<FlipAnalyzer.FlipEvaluation> sourceList;
+        if (dealFilter == DealFilter.SCAMS) {
+            sourceList = allScams;
+        } else if (dealFilter == DealFilter.ALL) {
+            sourceList = new ArrayList<>(allDeals.size() + allScams.size());
+            sourceList.addAll(allDeals);
+            sourceList.addAll(allScams);
+            sourceList.sort((a, b) -> Long.compare(b.evaluatedAtMs(), a.evaluatedAtMs()));
+        } else {
+            sourceList = allDeals;
+        }
+
         List<FlipAnalyzer.FlipEvaluation> filtered = new ArrayList<>();
         String q = searchQuery.toLowerCase(Locale.ROOT).trim();
-        for (FlipAnalyzer.FlipEvaluation eval : allDeals) {
+        for (FlipAnalyzer.FlipEvaluation eval : sourceList) {
             if (dealFilter == DealFilter.SNIPES && eval.tier() != FlipAnalyzer.DealTier.SNIPE) continue;
             if (dealFilter == DealFilter.BUY && eval.tier() != FlipAnalyzer.DealTier.BUY) continue;
             if (dealFilter == DealFilter.WATCHLIST && !eval.watchlistTriggered()) continue;
@@ -514,24 +530,43 @@ public class ClickGuiScreen extends Screen {
                     String name = l.displayName() + (l.count() > 1 ? " x" + l.count() : "");
                     UiDraw.drawClippedText(g, font, name, cardX + 40 + bw, ry + 9, cardW - 185 - bw, ColorUtil.withAlpha(theme.textPrimary, open));
 
-                    // Profit highlight on right
-                    String profitStr = PriceFormat.formatSigned(eval.netProfit());
-                    String roiStr = String.format(Locale.US, "+%.1f%% ROI", eval.roiPercent());
-                    int pw = font.width(profitStr);
-                    g.text(font, profitStr, cardX + cardW - pw - 28, ry + 8, ColorUtil.withAlpha(0x34D399, open), false);
-                    int rw = font.width(roiStr);
-                    g.text(font, roiStr, cardX + cardW - rw - 28, ry + 20, ColorUtil.withAlpha(ColorUtil.brighten(tierColor, 0.25f), open), false);
+                    // Right-hand status: Profit highlight OR Scam warning
+                    if (eval.isScam()) {
+                        String warnStr = "DO NOT BUY";
+                        String multStr = eval.priceMultiplier() >= 1.5
+                                ? String.format(Locale.US, "%,.0fx NORMAL", eval.priceMultiplier())
+                                : "FAKE ITEM";
+                        int ww = font.width(warnStr);
+                        g.text(font, warnStr, cardX + cardW - ww - 28, ry + 8, ColorUtil.withAlpha(0xFF4D6D, open), false);
+                        int mw = font.width(multStr);
+                        g.text(font, multStr, cardX + cardW - mw - 28, ry + 20, ColorUtil.withAlpha(0xF5A623, open), false);
 
-                    // Bottom row: Buy -> Est Resale | Seller | Source | Age
-                    String age = formatAge(now - eval.evaluatedAtMs());
-                    String meta = "Buy " + PriceFormat.format(l.totalPrice())
-                            + "  →  Est " + PriceFormat.format(eval.estimatedTotalResale())
-                            + "   •   Seller: " + l.seller()
-                            + "   •   " + age;
-                    UiDraw.drawClippedText(g, font, meta, cardX + 35, ry + 24, cardW - 155, ColorUtil.withAlpha(theme.textMuted, 0.95f * open));
+                        String age = formatAge(now - eval.evaluatedAtMs());
+                        String reasonLine = (eval.scamReason() != null && !eval.scamReason().isEmpty())
+                                ? eval.scamReason()
+                                : ("Listed " + PriceFormat.format(l.totalPrice()));
+                        UiDraw.drawClippedText(g, font, reasonLine, cardX + 35, ry + 24, cardW - 145, ColorUtil.withAlpha(0xFF8FA3, 0.98f * open));
 
-                    String src = eval.sourceLabel() + (l.slotIndex() >= 0 ? "  •  AH Slot #" + (l.slotIndex() + 1) : "");
-                    UiDraw.drawClippedText(g, font, src, cardX + 35, ry + 36, cardW - 155, ColorUtil.withAlpha(theme.textMuted, 0.68f * open));
+                        String src = "Seller: " + l.seller() + "  •  " + age + (l.slotIndex() >= 0 ? "  •  AH Slot #" + (l.slotIndex() + 1) : "");
+                        UiDraw.drawClippedText(g, font, src, cardX + 35, ry + 36, cardW - 145, ColorUtil.withAlpha(theme.textMuted, 0.72f * open));
+                    } else {
+                        String profitStr = PriceFormat.formatSigned(eval.netProfit());
+                        String roiStr = String.format(Locale.US, "+%.1f%% ROI", eval.roiPercent());
+                        int pw = font.width(profitStr);
+                        g.text(font, profitStr, cardX + cardW - pw - 28, ry + 8, ColorUtil.withAlpha(0x34D399, open), false);
+                        int rw = font.width(roiStr);
+                        g.text(font, roiStr, cardX + cardW - rw - 28, ry + 20, ColorUtil.withAlpha(ColorUtil.brighten(tierColor, 0.25f), open), false);
+
+                        String age = formatAge(now - eval.evaluatedAtMs());
+                        String meta = "Buy " + PriceFormat.format(l.totalPrice())
+                                + "  →  Est " + PriceFormat.format(eval.estimatedTotalResale())
+                                + "   •   Seller: " + l.seller()
+                                + "   •   " + age;
+                        UiDraw.drawClippedText(g, font, meta, cardX + 35, ry + 24, cardW - 155, ColorUtil.withAlpha(theme.textMuted, 0.95f * open));
+
+                        String src = eval.sourceLabel() + (l.slotIndex() >= 0 ? "  •  AH Slot #" + (l.slotIndex() + 1) : "");
+                        UiDraw.drawClippedText(g, font, src, cardX + 35, ry + 36, cardW - 155, ColorUtil.withAlpha(theme.textMuted, 0.68f * open));
+                    }
 
                     // Dismiss button
                     int dx = cardX + cardW - 20;
@@ -942,6 +977,45 @@ public class ClickGuiScreen extends Screen {
                 "Also scan non-AH chests (useful for testing or custom market menus)",
                 cfg.scanAllChests, theme, accent, open, dt, mx, my, inBody, () -> {
                     cfg.scanAllChests = !cfg.scanAllChests;
+                    cfg.save();
+                });
+
+        curY += 8;
+        // SECTION 2: Scam Protection
+        curY = drawSectionHeader(g, cx, curY, "SCAM PROTECTION (K/M BAIT & FAKE ITEMS)", 0xFF2E4C, open);
+
+        curY = drawToggleRow(g, cx, curY, cw, "detect_scams", "Enable Scam Detector",
+                "Flags overpriced & K/M/B suffix-bait listings (e.g. $20M totem vs $20K)",
+                cfg.detectScams, theme, 0xFF2E4C, open, dt, mx, my, inBody, () -> {
+                    cfg.detectScams = !cfg.detectScams;
+                    cfg.save();
+                });
+
+        curY = drawSliderRow(g, cx, curY, cw, "Scam Price Multiplier", "Flag item as SCAM when listed >= X times normal market value",
+                cfg.scamMultiplier, 1.5, 25.0, String.format(Locale.US, "%.1fx", cfg.scamMultiplier),
+                theme, 0xFF2E4C, open, inBody, v -> {
+                    cfg.scamMultiplier = Math.round(v * 2.0) / 2.0;
+                    cfg.save();
+                });
+
+        curY = drawToggleRow(g, cx, curY, cw, "fake_renames", "Detect Fake Renamed Items",
+                "Flags renamed junk pretending to be Spawners, Elytras, or filled Shulkers",
+                cfg.detectFakeRenames, theme, 0xFF2E4C, open, dt, mx, my, inBody, () -> {
+                    cfg.detectFakeRenames = !cfg.detectFakeRenames;
+                    cfg.save();
+                });
+
+        curY = drawToggleRow(g, cx, curY, cw, "hl_scams", "Highlight Scam Slots in /ah",
+                "Draws pulsing crimson danger borders over SCAM listings inside /ah",
+                cfg.highlightScamSlots, theme, 0xFF2E4C, open, dt, mx, my, inBody, () -> {
+                    cfg.highlightScamSlots = !cfg.highlightScamSlots;
+                    cfg.save();
+                });
+
+        curY = drawToggleRow(g, cx, curY, cw, "scam_alerts", "Scam Chat, Sound & Toast Warnings",
+                "Plays a low warning tone & alerts you whenever a scam appears on /ah",
+                cfg.scamAlerts, theme, 0xFF2E4C, open, dt, mx, my, inBody, () -> {
+                    cfg.scamAlerts = !cfg.scamAlerts;
                     cfg.save();
                 });
 

@@ -111,7 +111,7 @@ public class WatchlistItem {
 
         // Gear & Books
         list.add(new WatchlistItem("trident", "Trident", "minecraft:trident", "", Category.GEAR, 1_800_000, 2_600_000));
-        list.add(new WatchlistItem("totem", "Totem of Undying", "minecraft:totem_of_undying", "", Category.GEAR, 350_000, 550_000));
+        list.add(new WatchlistItem("totem", "Totem of Undying", "minecraft:totem_of_undying", "", Category.GEAR, 15_000, 22_000));
         list.add(new WatchlistItem("mending_book", "Mending Book", "minecraft:enchanted_book", "mending", Category.GEAR, 450_000, 750_000));
         list.add(new WatchlistItem("wind_burst_book", "Wind Burst Book", "minecraft:enchanted_book", "wind burst", Category.GEAR, 6_000_000, 8_800_000));
 

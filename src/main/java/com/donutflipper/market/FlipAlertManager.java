@@ -76,6 +76,44 @@ public class FlipAlertManager {
         }
     }
 
+    public void notifyScam(FlipAnalyzer.FlipEvaluation eval) {
+        if (!config.scamAlerts) return;
+        Minecraft mc = Minecraft.getInstance();
+        long now = System.currentTimeMillis();
+
+        // 1. Red Scam HUD Toast
+        if (config.hudToasts) {
+            activeToasts.addFirst(new ToastAlert(eval, now, now + TOAST_DURATION_MS));
+            while (activeToasts.size() > MAX_VISIBLE_TOASTS) {
+                activeToasts.removeLast();
+            }
+        }
+
+        // 2. Distinct low warning bass sound
+        if (config.soundAlerts && now - lastSoundMs > 450L) {
+            lastSoundMs = now;
+            mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BASS, 0.65f, 0.9f));
+        }
+
+        // 3. Bold Red Chat Warning
+        if (config.chatAlerts && mc.player != null) {
+            AuctionParser.AuctionListing l = eval.listing();
+            String qty = l.count() > 1 ? " x" + l.count() : "";
+            String slotNote = l.slotIndex() >= 0 ? " [Slot #" + (l.slotIndex() + 1) + "]" : "";
+
+            Component msg = Component.literal("[DonutFlipper] ")
+                    .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+                    .append(Component.literal("⚠ SCAM DETECTED! ").withStyle(ChatFormatting.RED, ChatFormatting.BOLD))
+                    .append(Component.literal(l.displayName() + qty).withStyle(ChatFormatting.WHITE))
+                    .append(Component.literal(" listed for ").withStyle(ChatFormatting.GRAY))
+                    .append(Component.literal(PriceFormat.format(l.totalPrice())).withStyle(ChatFormatting.RED, ChatFormatting.BOLD))
+                    .append(Component.literal(" — " + eval.scamReason()).withStyle(ChatFormatting.YELLOW))
+                    .append(Component.literal(slotNote).withStyle(ChatFormatting.DARK_GRAY));
+
+            mc.player.sendSystemMessage(msg);
+        }
+    }
+
     public List<ToastAlert> getActiveToasts() {
         long now = System.currentTimeMillis();
         Iterator<ToastAlert> it = activeToasts.iterator();

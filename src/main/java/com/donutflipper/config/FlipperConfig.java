@@ -69,6 +69,13 @@ public class FlipperConfig {
     public boolean scanShulkerContents = true;   // Estimate value of items packed inside Shulker Boxes
     public boolean scanAllChests = false;        // Also scan non-AH chest GUIs (handy for testing)
 
+    // Scam protection settings
+    public boolean detectScams = true;           // Flag overpriced & suffix-bait scams (e.g. $20M totem when normal is $20K)
+    public double scamMultiplier = 3.0;          // Listing >= this multiple of fair value is flagged as SCAM
+    public boolean detectFakeRenames = true;     // Flag renamed junk items pretending to be spawners/elytras/filled shulkers
+    public boolean highlightScamSlots = true;    // Draw crimson red warning overlay on SCAM slots inside /ah
+    public boolean scamAlerts = true;            // Warn via chat, low chime & HUD toast when a scam appears on /ah
+
     // Alerts & overlays
     public boolean highlightAhSlots = true;
     public boolean showAhSidePanel = true;
@@ -121,6 +128,7 @@ public class FlipperConfig {
         minProfitDollars = Math.max(0.0, minProfitDollars);
         ahTaxPercent = Math.clamp(ahTaxPercent, 0.0, 25.0);
         minMarketSamples = Math.clamp(minMarketSamples, 1, 20);
+        scamMultiplier = Math.clamp(scamMultiplier, 1.5, 25.0);
         backgroundOpacity = Math.clamp(backgroundOpacity, 55, 100);
     }
 
