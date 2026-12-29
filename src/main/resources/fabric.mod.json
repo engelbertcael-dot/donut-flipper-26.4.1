@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "donutflipper",
+  "version": "${version}",
+  "name": "DonutFlipper",
+  "description": "DonutSMP Auction House price checker, valuable item flip detector, and modern ClickGUI for Minecraft 26.4.1.",
+  "authors": [
+    "DonutFlipper"
+  ],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.donutflipper.DonutFlipperMod"
+    ]
+  },
+  "mixins": [
+    "donutflipper.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "minecraft": ["26.4", "26.4.1"],
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}
