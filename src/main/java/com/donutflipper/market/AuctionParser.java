@@ -55,6 +55,7 @@ public final class AuctionParser {
             int count,
             double totalPrice,
             double unitPrice,
+            double loreWorthTotal,
             String seller,
             String timeLeft,
             boolean filledShulker,
@@ -91,6 +92,24 @@ public final class AuctionParser {
     }
 
     /**
+     * Checks whether the currently open screen is DonutSMP's /sell menu GUI (e.g. "Sell Menu", "Sell Items", "Sell").
+     */
+    public static boolean isSellMenuScreen(Screen screen) {
+        if (!(screen instanceof AbstractContainerScreen<?> containerScreen)) {
+            return false;
+        }
+        String title = PriceFormat.stripFormatting(containerScreen.getTitle().getString()).toLowerCase(Locale.ROOT);
+        if (title.isEmpty()) return false;
+        if (title.contains("auction") || title.contains("/ah")) return false;
+        return title.equals("sell")
+                || title.contains("sell menu")
+                || title.contains("sell items")
+                || title.contains("sell gui")
+                || title.contains("/sell")
+                || title.contains("worth");
+    }
+
+    /**
      * Attempts to parse an Auction House listing from an ItemStack in a given slot.
      * Returns null if the item has no price in its lore (e.g. navigation buttons, glass panes, player inventory).
      */
@@ -106,6 +125,7 @@ public final class AuctionParser {
 
         double labeledPrice = -1;
         double fallbackDollarPrice = -1;
+        double loreWorthTotal = -1;
         String seller = "";
         String timeLeft = "";
         StringBuilder loreText = new StringBuilder();
@@ -115,6 +135,10 @@ public final class AuctionParser {
             if (clean.isEmpty()) continue;
             loreText.append(' ').append(clean);
 
+            if (loreWorthTotal <= 0) {
+                double w = PriceFormat.extractWorthPrice(clean);
+                if (w > 0) loreWorthTotal = w;
+            }
             if (labeledPrice <= 0) {
                 double p = PriceFormat.extractLabeledPrice(clean);
                 if (p > 0) labeledPrice = p;
@@ -174,6 +198,7 @@ public final class AuctionParser {
                 count,
                 totalPrice,
                 unitPrice,
+                loreWorthTotal,
                 seller.isEmpty() ? "Unknown" : seller,
                 timeLeft,
                 filledShulker,

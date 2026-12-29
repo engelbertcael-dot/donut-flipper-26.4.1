@@ -46,31 +46,45 @@ public class FlipAlertManager {
         // 2. Sound Chime (rate-limited slightly so scanning a whole page doesn't stack 5 chimes at once)
         if (config.soundAlerts && now - lastSoundMs > 450L) {
             lastSoundMs = now;
-            float pitch = eval.tier() == FlipAnalyzer.DealTier.SNIPE ? 1.45f : 1.15f;
+            float pitch = eval.isSlashSellProfit() ? 1.65f
+                    : (eval.tier() == FlipAnalyzer.DealTier.SNIPE ? 1.45f : 1.15f);
             mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BELL, pitch, 0.85f));
         }
 
         // 3. Chat Alert
         if (config.chatAlerts && mc.player != null) {
             AuctionParser.AuctionListing l = eval.listing();
-            ChatFormatting tierColor = eval.tier() == FlipAnalyzer.DealTier.SNIPE
-                    ? ChatFormatting.GOLD
-                    : ChatFormatting.GREEN;
-
             String qty = l.count() > 1 ? " x" + l.count() : "";
             String roiStr = String.format(Locale.US, "+%.0f%%", eval.roiPercent());
             String slotNote = l.slotIndex() >= 0 ? " [Slot #" + (l.slotIndex() + 1) + "]" : "";
 
-            Component msg = Component.literal("[DonutFlipper] ")
-                    .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
-                    .append(Component.literal("★ " + eval.tier().badge + " ").withStyle(tierColor, ChatFormatting.BOLD))
-                    .append(Component.literal(l.displayName() + qty).withStyle(ChatFormatting.WHITE))
-                    .append(Component.literal(" for ").withStyle(ChatFormatting.GRAY))
-                    .append(Component.literal(PriceFormat.format(l.totalPrice())).withStyle(ChatFormatting.YELLOW))
-                    .append(Component.literal(" → Est. ").withStyle(ChatFormatting.GRAY))
-                    .append(Component.literal(PriceFormat.format(eval.estimatedTotalResale())).withStyle(ChatFormatting.AQUA))
-                    .append(Component.literal(" (" + PriceFormat.formatSigned(eval.netProfit()) + " / " + roiStr + ")").withStyle(ChatFormatting.GREEN))
-                    .append(Component.literal(slotNote).withStyle(ChatFormatting.DARK_GRAY));
+            Component msg;
+            if (eval.isSlashSellProfit()) {
+                msg = Component.literal("[DonutFlipper] ")
+                        .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+                        .append(Component.literal("⚡ /SELL PROFIT! ").withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD))
+                        .append(Component.literal(l.displayName() + qty).withStyle(ChatFormatting.WHITE))
+                        .append(Component.literal(" for ").withStyle(ChatFormatting.GRAY))
+                        .append(Component.literal(PriceFormat.format(l.totalPrice())).withStyle(ChatFormatting.YELLOW))
+                        .append(Component.literal(" → /sell pays ").withStyle(ChatFormatting.GRAY))
+                        .append(Component.literal(PriceFormat.format(eval.slashSellTotal())).withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD))
+                        .append(Component.literal(" (" + PriceFormat.formatSigned(eval.slashSellProfit()) + " INSTANT / " + roiStr + ")").withStyle(ChatFormatting.GREEN))
+                        .append(Component.literal(slotNote).withStyle(ChatFormatting.DARK_GRAY));
+            } else {
+                ChatFormatting tierColor = eval.tier() == FlipAnalyzer.DealTier.SNIPE
+                        ? ChatFormatting.GOLD
+                        : ChatFormatting.GREEN;
+                msg = Component.literal("[DonutFlipper] ")
+                        .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+                        .append(Component.literal("★ " + eval.tier().badge + " ").withStyle(tierColor, ChatFormatting.BOLD))
+                        .append(Component.literal(l.displayName() + qty).withStyle(ChatFormatting.WHITE))
+                        .append(Component.literal(" for ").withStyle(ChatFormatting.GRAY))
+                        .append(Component.literal(PriceFormat.format(l.totalPrice())).withStyle(ChatFormatting.YELLOW))
+                        .append(Component.literal(" → Est. ").withStyle(ChatFormatting.GRAY))
+                        .append(Component.literal(PriceFormat.format(eval.estimatedTotalResale())).withStyle(ChatFormatting.AQUA))
+                        .append(Component.literal(" (" + PriceFormat.formatSigned(eval.netProfit()) + " / " + roiStr + ")").withStyle(ChatFormatting.GREEN))
+                        .append(Component.literal(slotNote).withStyle(ChatFormatting.DARK_GRAY));
+            }
 
             mc.player.sendSystemMessage(msg);
         }

@@ -1,8 +1,14 @@
-# DonutFlipper v1.1.0 (Minecraft 26.4.1 Fabric)
+# DonutFlipper v1.2.0 (Minecraft 26.4.1 Fabric)
 
-A client-side **DonutSMP Auction House (`/ah`) flip detector, scam protector & price analyzer** for Minecraft **26.4.1** (Fabric) with a modern, easily navigable 4-tab **ClickGUI**.
+A client-side **DonutSMP Auction House (`/ah`) flip detector, `/sell` arbitrage scanner, scam protector & price analyzer** for Minecraft **26.4.1** (Fabric) with a modern, easily navigable 5-tab **ClickGUI**.
 
 ## Features
+
+- **`/ah` → `/sell` Instant Arbitrage (New in v1.2.0):**
+  - **Guaranteed 0%-Tax Cash Flips:** Scans every `/ah` listing — single items, full stacks, AND **filled Shulker Boxes** (summing the `/sell` value of every stack inside!) — and flags anything you can buy on `/ah` and immediately cash out on `/sell` for guaranteed profit!
+  - **Auto-Learns Exact Server `/sell` Prices:** Pre-loaded with 50+ DonutSMP `/sell` items AND automatically learns live server rates whenever you open `/sell`, hover items with `Worth:` / `Value:` lore, or run `/worth` in chat.
+  - **Personal `/sell` Multiplier Support:** Configure your DonutSMP sell multiplier (`1.0x`–`5.0x`, e.g. `2.4x`) via the `/Sell Prices` ClickGUI tab or `/df mult 2.4`.
+  - **Electric Cyan Visuals:** Pulsing cyan `/SELL` slot highlights in `/ah`, cyan tooltip profit banner (`⚡ BUY & /SELL NOW!`), high chime, chat alert, HUD toast, and a dedicated **`/Sell Prices`** ClickGUI tab with inline editing.
 
 - **Scam Protection (New in v1.1.0):**
   - **K/M/B Suffix-Bait & Overcharge Detection:** Instantly compares every `/ah` listing against both **same-page peer prices** (works on the very first `/ah` page you open!) and auto-learned market medians. If most Totems are `$20K` and one is listed for `$20M` (`1,000x`), it is immediately flagged as a **K/M/B Suffix-Bait SCAM**!
@@ -30,14 +36,16 @@ A client-side **DonutSMP Auction House (`/ah`) flip detector, scam protector & p
 
 - `/df` or `/donutflipper` — Open the ClickGUI
 - `/df toggle` — Enable/disable the AH scanner
-- `/df deals` — Print top session flips in chat
+- `/df deals` — Print top session flips & `/sell` arbitrages in chat
 - `/df scams` — Print flagged scams from this session in chat
+- `/df setsell <price>` — Set the base `/sell` price for the item held in your main hand (e.g. `/df setsell 12k`)
+- `/df mult <number>` — Set your personal DonutSMP `/sell` multiplier (e.g. `/df mult 2.4`)
 - `/df clear` — Clear current session flip & scam history
 - `/df resetmarket` — Clear auto-learned AH market history
-- `/df test` — Inject demo flips + a `$20M` Totem scam to preview alerts & the ClickGUI
+- `/df test` — Inject demo `/SELL` arb, AH flips & `$20M` Totem scam to preview alerts & the ClickGUI
 
 ## Installation
 
 1. Install **Fabric Loader `0.20.1+`** and **Fabric API (`0.170.1+26.4.1`)** for **Minecraft `26.4.1`** (Java 25+).
-2. Drop `donut-flipper-1.1.0.jar` from **Releases** into your `.minecraft/mods/` folder.
+2. Drop `donut-flipper-1.2.0.jar` from **Releases** into your `.minecraft/mods/` folder.
 3. Press **Right Shift** (or type `/df` in chat) to open the ClickGUI.

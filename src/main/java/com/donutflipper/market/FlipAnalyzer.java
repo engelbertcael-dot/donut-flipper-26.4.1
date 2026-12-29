@@ -21,11 +21,14 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Evaluates Auction House listings against the Watchlist, auto-learned Market Database,
- * and same-page peer prices to detect both profitable flips AND scams (overpriced / K-to-M suffix bait / fake renames).
+ * Evaluates Auction House listings for:
+ * 1. Instant /ah -> /sell guaranteed arbitrage profit (0% AH tax, including filled Shulker Boxes!)
+ * 2. Profitable /ah flips against Watchlist + auto-learned Market Database
+ * 3. Scams (overpriced K/M/B suffix bait & fake renamed items)
  */
 public class FlipAnalyzer {
     public enum DealTier {
+        SELL_ARB("/SELL", 0x00E5FF),
         SNIPE("SNIPE", 0xF5A623),
         BUY("BUY", 0x10B981),
         FAIR("FAIR", 0x38BDF8),
@@ -42,7 +45,11 @@ public class FlipAnalyzer {
         }
 
         public boolean isProfitable() {
-            return this == SNIPE || this == BUY;
+            return this == SELL_ARB || this == SNIPE || this == BUY;
+        }
+
+        public boolean isSlashSell() {
+            return this == SELL_ARB;
         }
 
         public boolean isScam() {
@@ -58,6 +65,8 @@ public class FlipAnalyzer {
             double netResaleAfterTax,
             double netProfit,
             double roiPercent,
+            double slashSellTotal,
+            double slashSellProfit,
             double priceMultiplier,
             String scamReason,
             String sourceLabel,
@@ -68,6 +77,10 @@ public class FlipAnalyzer {
             return tier.isProfitable();
         }
 
+        public boolean isSlashSellProfit() {
+            return tier.isSlashSell();
+        }
+
         public boolean isScam() {
             return tier.isScam();
         }
@@ -75,13 +88,14 @@ public class FlipAnalyzer {
 
     private final FlipperConfig config;
     private final MarketDatabase database;
+    private final SellPriceDatabase sellDatabase;
     private final FlipAlertManager alertManager;
 
     // Active screen's evaluated slots (slotIndex -> FlipEvaluation)
     private final Map<Integer, FlipEvaluation> currentPageEvals = new HashMap<>();
     // Same-page unit prices grouped by marketKey (used for instant peer scam detection even on first scan!)
     private final Map<String, List<Double>> currentPagePricesByKey = new HashMap<>();
-    // Deduplicated session history of profitable flips (signature -> FlipEvaluation)
+    // Deduplicated session history of profitable flips & /sell arbs (signature -> FlipEvaluation)
     private final Map<String, FlipEvaluation> sessionDeals = new LinkedHashMap<>();
     // Deduplicated session history of detected scams (signature -> FlipEvaluation)
     private final Map<String, FlipEvaluation> sessionScams = new LinkedHashMap<>();
@@ -90,16 +104,17 @@ public class FlipAnalyzer {
     private boolean currentlyInAuctionScreen = false;
     private String currentScreenTitle = "";
 
-    public FlipAnalyzer(FlipperConfig config, MarketDatabase database, FlipAlertManager alertManager) {
+    public FlipAnalyzer(FlipperConfig config, MarketDatabase database, SellPriceDatabase sellDatabase, FlipAlertManager alertManager) {
         this.config = config;
         this.database = database;
+        this.sellDatabase = sellDatabase;
         this.alertManager = alertManager;
     }
 
     /**
-     * Two-pass scan of the open container screen:
-     * Pass 1 collects all listings & same-page peer prices.
-     * Pass 2 evaluates every listing for both profitable flips and scams (instant K->M suffix bait detection even with 0 prior history).
+     * Scans open container screens:
+     * - If DonutSMP /sell menu is open: auto-learns exact /sell server prices.
+     * - If /ah is open: two-pass scan evaluating /sell arbitrage, Watchlist/Market flips, and Scams.
      */
     public void scanContainerScreen(AbstractContainerScreen<?> screen) {
         if (!config.enabled) {
@@ -107,6 +122,14 @@ public class FlipAnalyzer {
             currentPageEvals.clear();
             currentPagePricesByKey.clear();
             lastPageListingCount = 0;
+            return;
+        }
+
+        // Auto-learn exact DonutSMP /sell prices whenever the player opens /sell!
+        if (AuctionParser.isSellMenuScreen(screen)) {
+            currentlyInAuctionScreen = false;
+            currentPageEvals.clear();
+            sellDatabase.learnFromSellScreen(screen, config);
             return;
         }
 
@@ -133,6 +156,17 @@ public class FlipAnalyzer {
             AuctionParser.AuctionListing listing = AuctionParser.parseSlot(slot.index, stack);
             if (listing == null) continue;
 
+            // If AH item tooltip also displays server Worth:/Value: lore, auto-learn it for /sell!
+            if (config.autoLearnSellPrices && listing.loreWorthTotal() > 0 && !listing.filledShulker()) {
+                sellDatabase.learnUnitPrice(
+                        listing.itemId(),
+                        listing.displayName(),
+                        listing.loreWorthTotal() / listing.count(),
+                        "Auto (Lore)",
+                        config
+                );
+            }
+
             pageListings.add(listing);
             if (!listing.filledShulker()) {
                 currentPagePricesByKey
@@ -141,7 +175,7 @@ public class FlipAnalyzer {
             }
         }
 
-        // Pass 2: Evaluate each listing with peer prices + market history + watchlist
+        // Pass 2: Evaluate each listing with /sell arbitrage + peer prices + market history + watchlist
         for (AuctionParser.AuctionListing listing : pageListings) {
             double peerMedian = computePeerMedian(listing.marketKey(), listing.unitPrice());
             FlipEvaluation eval = evaluateListing(listing, peerMedian);
@@ -176,10 +210,6 @@ public class FlipAnalyzer {
         lastPageListingCount = 0;
     }
 
-    /**
-     * Computes the median unit price of OTHER listings of the same item on the current AH page.
-     * Excludes one instance of this listing's price so a single $20M scam cannot pull up a small page's median.
-     */
     private double computePeerMedian(String marketKey, double selfUnitPrice) {
         List<Double> prices = currentPagePricesByKey.get(marketKey);
         if (prices == null || prices.size() < 3) {
@@ -197,7 +227,6 @@ public class FlipAnalyzer {
         if (others.size() < 2) return -1;
         Collections.sort(others);
         int n = others.size();
-        // Use lower-trimmed median so multiple scammers on one page still can't mask the real floor
         int trim = n >= 5 ? Math.max(1, n / 8) : 0;
         int from = trim;
         int to = n - trim;
@@ -210,35 +239,108 @@ public class FlipAnalyzer {
     }
 
     /**
-     * Evaluates a single parsed AuctionListing for scams AND flip profit.
+     * Computes guaranteed /sell menu payout for this listing (single item, stack, OR all contents of a filled Shulker Box).
+     */
+    private double computeSlashSellTotal(AuctionParser.AuctionListing listing, StringBuilder sourceOut) {
+        double mult = Math.max(1.0, config.sellMultiplier);
+
+        // 1. Filled Shulker Box: sum /sell value of every stack inside the shulker!
+        if (listing.filledShulker() && config.scanShulkerContents) {
+            double total = 0.0;
+            int sellableStacks = 0;
+            for (ItemStack inner : listing.shulkerContents()) {
+                String innerId = BuiltInRegistries.ITEM.getKey(inner.getItem()).toString();
+                double unit = sellDatabase.getEffectiveUnitPrice(innerId, mult);
+                if (unit > 0) {
+                    total += unit * inner.getCount();
+                    sellableStacks++;
+                }
+            }
+            if (sellableStacks > 0 && total > 0) {
+                sourceOut.append("/sell Shulker (" + sellableStacks + " stacks @ " + formatMult(mult) + ")");
+                return total;
+            }
+        }
+
+        // 2. Direct lore Worth:/Value: line on the AH item itself
+        if (listing.loreWorthTotal() > 0) {
+            double total = config.serverShowsMultipliedWorth
+                    ? listing.loreWorthTotal()
+                    : (listing.loreWorthTotal() * mult);
+            sourceOut.append("/sell Lore Worth (" + formatMult(mult) + ")");
+            return total;
+        }
+
+        // 3. Lookup in SellPriceDatabase
+        double effUnit = sellDatabase.getEffectiveUnitPrice(listing.itemId(), mult);
+        if (effUnit > 0) {
+            SellPriceDatabase.SellPriceEntry entry = sellDatabase.getEntry(listing.itemId());
+            String srcTag = entry != null ? entry.source : "/sell";
+            sourceOut.append("/sell " + srcTag + " (" + formatMult(mult) + ")");
+            return effUnit * listing.count();
+        }
+
+        return -1;
+    }
+
+    private static String formatMult(double mult) {
+        return String.format(Locale.US, "%.1fx", mult);
+    }
+
+    /**
+     * Evaluates a single parsed AuctionListing for Fake Scams, Instant /sell Arbitrage, Price Scams, and AH Flips.
      */
     public FlipEvaluation evaluateListing(AuctionParser.AuctionListing listing, double pagePeerMedian) {
         long now = System.currentTimeMillis();
         double buyTotal = listing.totalPrice();
         int count = listing.count();
 
-        WatchlistItem watch = database.findMatchingWatchlist(listing.itemId(), listing.searchableText());
-        MarketDatabase.MarketRecord market = database.getMarketRecord(listing.marketKey());
-        boolean hasMarket = market != null && market.sampleCount() >= config.minMarketSamples;
-        boolean hasPeer = pagePeerMedian > 0;
-
-        // 1. Fake Renamed Item / Empty Shulker Bait Scam Check (instant, independent of price history)
+        // 1. Fake Renamed Item / Empty Shulker Bait Scam Check (highest priority!)
         if (config.detectScams && config.detectFakeRenames) {
             String fakeReason = detectFakeRenamedScam(listing);
             if (fakeReason != null) {
                 return new FlipEvaluation(
                         listing, DealTier.SCAM, -1, -1, -1, -buyTotal, -100.0,
-                        0.0, fakeReason, "Fake Item Detector", false, now
+                        -1, 0, 0.0, fakeReason, "Fake Item Detector", false, now
                 );
             }
         }
 
-        // 2. Estimate fair unit value
+        // 2. Check /ah -> /sell Instant Arbitrage (0% AH tax, guaranteed instant server cash!)
+        StringBuilder sellSrc = new StringBuilder();
+        double slashSellTotal = computeSlashSellTotal(listing, sellSrc);
+        double slashSellProfit = slashSellTotal > 0 ? (slashSellTotal - buyTotal) : 0.0;
+
+        if (config.enableSlashSellScan && slashSellTotal > 0 && slashSellProfit >= config.minSlashSellProfit) {
+            double sellRoi = buyTotal > 0 ? (slashSellProfit / buyTotal) * 100.0 : 0.0;
+            return new FlipEvaluation(
+                    listing,
+                    DealTier.SELL_ARB,
+                    slashSellTotal / count,
+                    slashSellTotal,
+                    slashSellTotal, // 0% tax on /sell!
+                    slashSellProfit,
+                    sellRoi,
+                    slashSellTotal,
+                    slashSellProfit,
+                    buyTotal / slashSellTotal,
+                    "",
+                    sellSrc.toString(),
+                    false,
+                    now
+            );
+        }
+
+        // 3. Standard Watchlist + Auto-Learned AH Market + Peer Valuation
+        WatchlistItem watch = database.findMatchingWatchlist(listing.itemId(), listing.searchableText());
+        MarketDatabase.MarketRecord market = database.getMarketRecord(listing.marketKey());
+        boolean hasMarket = market != null && market.sampleCount() >= config.minMarketSamples;
+        boolean hasPeer = pagePeerMedian > 0;
+
         double estUnitValue = -1;
         String sourceLabel = "No market data yet";
         boolean watchlistTriggered = false;
 
-        // Special case: Filled Shulker Box valuation by summing valuable contents
         if (listing.filledShulker() && config.scanShulkerContents) {
             double contentsValue = 0.0;
             int valuedStacks = 0;
@@ -281,7 +383,6 @@ public class FlipAnalyzer {
                 case HYBRID -> {
                     if (watch != null && hasMarket) {
                         double marketMed = market.getMarketMedian();
-                        // If live AH market diverges strongly from default watchlist, trust live AH market heavily
                         double ratio = marketMed > 0 && watch.estSellPrice > 0
                                 ? Math.max(marketMed / watch.estSellPrice, watch.estSellPrice / marketMed)
                                 : 1.0;
@@ -313,7 +414,7 @@ public class FlipAnalyzer {
             }
         }
 
-        // 3. Dedicated Scam Price Reference (prioritizes same-page peers & live AH median so $20K -> $20M is caught immediately!)
+        // 4. Dedicated Scam Price Reference (prioritizes same-page peers & live AH median)
         double scamRefUnit = -1;
         String scamRefSource = sourceLabel;
         if (hasPeer) {
@@ -337,7 +438,7 @@ public class FlipAnalyzer {
                 String reason = formatPriceScamReason(multiplier, listing.unitPrice(), scamRefUnit);
                 return new FlipEvaluation(
                         listing, DealTier.SCAM, scamRefUnit, estTotal, netResale,
-                        netProfit, roi, multiplier, reason, scamRefSource, false, now
+                        netProfit, roi, slashSellTotal, slashSellProfit, multiplier, reason, scamRefSource, false, now
                 );
             }
         }
@@ -347,7 +448,7 @@ public class FlipAnalyzer {
             String waiting = seen > 0
                     ? ("Learning (" + seen + "/" + config.minMarketSamples + " scans)")
                     : "New item (learning)";
-            return new FlipEvaluation(listing, DealTier.UNKNOWN, -1, -1, -1, 0, 0, 1.0, "", waiting, false, now);
+            return new FlipEvaluation(listing, DealTier.UNKNOWN, -1, -1, -1, 0, 0, slashSellTotal, slashSellProfit, 1.0, "", waiting, false, now);
         }
 
         double estTotalResale = estUnitValue * count;
@@ -379,6 +480,8 @@ public class FlipAnalyzer {
                 netResale,
                 netProfit,
                 roiPercent,
+                slashSellTotal,
+                slashSellProfit,
                 priceMult,
                 "",
                 sourceLabel,
@@ -392,7 +495,6 @@ public class FlipAnalyzer {
                 ? String.format(Locale.US, "%,.0fx", multiplier)
                 : String.format(Locale.US, "%.1fx", multiplier);
 
-        // Classic DonutSMP K->M or M->B suffix bait (e.g. $20K item listed for $20M = 1,000x)
         if (multiplier >= 500.0 && multiplier <= 2_500.0) {
             return "K/M/B suffix bait! " + multStr + " normal price ("
                     + PriceFormat.format(listedUnit) + " vs " + PriceFormat.format(fairUnit) + ")";
@@ -405,10 +507,6 @@ public class FlipAnalyzer {
                 + PriceFormat.format(listedUnit) + " vs " + PriceFormat.format(fairUnit) + ")";
     }
 
-    /**
-     * Detects renamed junk items pretending to be high-value DonutSMP items (e.g. Paper renamed "Skeleton Spawner",
-     * Golden Apple renamed "Enchanted Golden Apple", or an empty Shulker Box renamed "MAX NETHERITE KIT").
-     */
     private static String detectFakeRenamedScam(AuctionParser.AuctionListing listing) {
         ItemStack stack = listing.stack();
         Component customNameComp = stack.get(DataComponents.CUSTOM_NAME);
@@ -458,9 +556,6 @@ public class FlipAnalyzer {
         return null;
     }
 
-    /**
-     * Evaluates an arbitrary hovered ItemStack for tooltip injection.
-     */
     public FlipEvaluation evaluateStackForTooltip(ItemStack stack) {
         if (!config.enabled) return null;
         AuctionParser.AuctionListing listing = AuctionParser.parseSlot(-1, stack);
@@ -470,25 +565,46 @@ public class FlipAnalyzer {
     }
 
     /**
-     * Injects sample demo flips AND a $20M Totem scam so the user can immediately preview both via /df test.
+     * Injects sample demo flips: an instant /sell arbitrage, regular AH flips, and a $20M Totem scam.
      */
     public void injectDemoDeals() {
         long now = System.currentTimeMillis();
+
+        // 1. Demo /SELL Instant Arbitrage: 64x Bone Block listed for $500K, /sell pays $768K+ (at 1.0x+ mult)!
+        double mult = Math.max(1.0, config.sellMultiplier);
+        double boneSell = 12_000.0 * 64.0 * mult;
+        double boneBuy = Math.round(boneSell * 0.65);
+        double boneProfit = boneSell - boneBuy;
+        String sellSig = "demo_sell|bone_block|" + Math.round(boneBuy) + "|" + System.nanoTime();
+        AuctionParser.AuctionListing sellListing = new AuctionParser.AuctionListing(
+                6, new ItemStack(Items.BONE_BLOCK, 64), "minecraft:bone_block", "minecraft:bone_block",
+                "Bone Block", "Bone Block", 64, boneBuy, boneBuy / 64.0, -1,
+                "KelpFarmer", "23h 59m", false, List.of(), sellSig
+        );
+        FlipEvaluation sellEval = new FlipEvaluation(
+                sellListing, DealTier.SELL_ARB, boneSell / 64.0, boneSell, boneSell,
+                boneProfit, (boneProfit / boneBuy) * 100.0, boneSell, boneProfit,
+                boneBuy / boneSell, "", "/sell Preset (" + formatMult(mult) + ")", false, now + 2
+        );
+        sessionDeals.put(sellSig, sellEval);
+        alertManager.notifyDeal(sellEval);
+
+        // 2. Demo Watchlist AH flips
         addDemoDeal(new ItemStack(Items.ELYTRA), "minecraft:elytra", "Elytra", 1, 390_000_000, 560_000_000, "DonutTrader", 11, true, now);
         addDemoDeal(new ItemStack(Items.SPAWNER), "minecraft:spawner", "Skeleton Spawner", 4, 4_800_000, 8_000_000, "FarmKing99", 14, true, now - 15_000);
-        addDemoDeal(new ItemStack(Items.NETHERITE_BLOCK), "minecraft:netherite_block", "Netherite Block", 2, 26_000_000, 37_000_000, "NetherMiner", 22, true, now - 40_000);
 
-        // Demo SCAM: Totem of Undying listed at $20M when normal market price is $20K (1,000x K->M suffix bait!)
+        // 3. Demo SCAM: $20M Totem when normal is $20K
         String scamSig = "demo_scam|totem|20000000|" + System.nanoTime();
         AuctionParser.AuctionListing scamListing = new AuctionParser.AuctionListing(
                 18, new ItemStack(Items.TOTEM_OF_UNDYING), "minecraft:totem_of_undying", "minecraft:totem_of_undying",
-                "Totem of Undying", "Totem of Undying", 1, 20_000_000, 20_000_000,
+                "Totem of Undying", "Totem of Undying", 1, 20_000_000, 20_000_000, -1,
                 "SketchySeller", "23h 58m", false, List.of(), scamSig
         );
         String reason = formatPriceScamReason(1000.0, 20_000_000, 20_000);
         FlipEvaluation scamEval = new FlipEvaluation(
                 scamListing, DealTier.SCAM, 20_000, 20_000, 19_600,
-                -19_980_400, -99.9, 1000.0, reason, "Demo Same-Page AH Median", false, now + 1
+                -19_980_400, -99.9, 15_000 * mult, 15_000 * mult - 20_000_000,
+                1000.0, reason, "Demo Same-Page AH Median", false, now + 1
         );
         sessionScams.put(scamSig, scamEval);
         alertManager.notifyScam(scamEval);
@@ -497,18 +613,15 @@ public class FlipAnalyzer {
     private void addDemoDeal(ItemStack stack, String itemId, String name, int count, double buyTotal, double estResale, String seller, int slot, boolean watchHit, long ts) {
         String sig = "demo|" + itemId + "|" + Math.round(buyTotal) + "|" + System.nanoTime();
         AuctionParser.AuctionListing listing = new AuctionParser.AuctionListing(
-                slot, stack, itemId, itemId, name, name, count, buyTotal, buyTotal / count,
+                slot, stack, itemId, itemId, name, name, count, buyTotal, buyTotal / count, -1,
                 seller, "23h 59m", false, List.of(), sig
         );
         double netResale = estResale * (1.0 - config.ahTaxPercent / 100.0);
         double profit = netResale - buyTotal;
         double roi = (profit / buyTotal) * 100.0;
         DealTier tier = roi >= config.snipeProfitPercent ? DealTier.SNIPE : DealTier.BUY;
-        FlipEvaluation eval = new FlipEvaluation(listing, tier, estResale / count, estResale, netResale, profit, roi, buyTotal / estResale, "", "Demo Watchlist", watchHit, ts);
+        FlipEvaluation eval = new FlipEvaluation(listing, tier, estResale / count, estResale, netResale, profit, roi, -1, 0, buyTotal / estResale, "", "Demo Watchlist", watchHit, ts);
         sessionDeals.put(sig, eval);
-        if (slot == 11) {
-            alertManager.notifyDeal(eval);
-        }
     }
 
     private static void trimMap(Map<String, FlipEvaluation> map, int max) {
@@ -529,8 +642,18 @@ public class FlipAnalyzer {
                 flips.add(eval);
             }
         }
-        flips.sort(Comparator.comparingDouble(FlipEvaluation::netProfit).reversed());
+        // Put guaranteed /SELL arbitrages first, then highest profit!
+        flips.sort(Comparator.comparing((FlipEvaluation e) -> !e.isSlashSellProfit())
+                .thenComparingDouble(FlipEvaluation::netProfit).reversed());
         return flips;
+    }
+
+    public List<FlipEvaluation> getCurrentPageSlashSellCount() {
+        List<FlipEvaluation> list = new ArrayList<>();
+        for (FlipEvaluation eval : currentPageEvals.values()) {
+            if (eval.isSlashSellProfit()) list.add(eval);
+        }
+        return list;
     }
 
     public List<FlipEvaluation> getCurrentPageScams() {

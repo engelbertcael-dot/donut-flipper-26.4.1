@@ -6,10 +6,13 @@ import com.donutflipper.market.AuctionParser;
 import com.donutflipper.market.FlipAlertManager;
 import com.donutflipper.market.FlipAnalyzer;
 import com.donutflipper.market.MarketDatabase;
+import com.donutflipper.market.SellPriceDatabase;
 import com.donutflipper.render.HudOverlayRenderer;
 import com.donutflipper.render.TooltipHandler;
 import com.donutflipper.util.PriceFormat;
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.brigadier.arguments.DoubleArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
@@ -17,14 +20,17 @@ import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingContext;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.ItemStack;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -39,6 +45,7 @@ public class DonutFlipperMod implements ClientModInitializer {
 
     private FlipperConfig config;
     private MarketDatabase marketDatabase;
+    private SellPriceDatabase sellPriceDatabase;
     private FlipAlertManager alertManager;
     private FlipAnalyzer flipAnalyzer;
 
@@ -56,13 +63,15 @@ public class DonutFlipperMod implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         instance = this;
-        LOGGER.info("Initializing DonutFlipper 1.1.0 for Minecraft 26.4.1 (DonutSMP AH Flipper + Scam Detector)");
+        LOGGER.info("Initializing DonutFlipper 1.2.0 for Minecraft 26.4.1 (DonutSMP AH Flipper + /sell Arbitrage + Scam Detector)");
 
         config = FlipperConfig.load();
         marketDatabase = new MarketDatabase();
         marketDatabase.load();
+        sellPriceDatabase = new SellPriceDatabase();
+        sellPriceDatabase.load();
         alertManager = new FlipAlertManager(config);
-        flipAnalyzer = new FlipAnalyzer(config, marketDatabase, alertManager);
+        flipAnalyzer = new FlipAnalyzer(config, marketDatabase, sellPriceDatabase, alertManager);
 
         KeyMapping.Category keyCategory = KeyMapping.Category.register(
                 Identifier.fromNamespaceAndPath(MOD_ID, "main")
@@ -84,16 +93,34 @@ public class DonutFlipperMod implements ClientModInitializer {
         TooltipHandler.register();
         HudOverlayRenderer.register();
         registerCommands();
+        registerChatListeners();
 
         ClientTickEvents.END_CLIENT_TICK.register(this::onClientTick);
     }
 
+    private void registerChatListeners() {
+        // Automatically learn exact /sell prices when the player runs /worth in chat
+        ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
+            if (overlay || !config.enabled || !config.autoLearnSellPrices) return;
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player == null) return;
+            ItemStack held = mc.player.getMainHandItem();
+            if (held.isEmpty()) return;
+
+            String learned = sellPriceDatabase.learnFromWorthChat(message.getString(), held, config);
+            if (learned != null) {
+                mc.player.sendSystemMessage(Component.literal("[DonutFlipper] ")
+                        .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+                        .append(Component.literal("Learned /sell price: ").withStyle(ChatFormatting.GRAY))
+                        .append(Component.literal(learned).withStyle(ChatFormatting.AQUA)));
+            }
+        });
+    }
+
     private void registerCommands() {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, buildContext) -> {
-            var root = buildRootCommand("df");
-            var alias = buildRootCommand("donutflipper");
-            dispatcher.register(root);
-            dispatcher.register(alias);
+            dispatcher.register(buildRootCommand("df"));
+            dispatcher.register(buildRootCommand("donutflipper"));
         });
     }
 
@@ -125,12 +152,52 @@ public class DonutFlipperMod implements ClientModInitializer {
                     sendScamsSummary(ctx.getSource());
                     return 1;
                 }))
+                .then(ClientCommands.literal("setsell")
+                        .then(ClientCommands.argument("price", StringArgumentType.word()).executes(ctx -> {
+                            String raw = StringArgumentType.getString(ctx, "price");
+                            double price = PriceFormat.parseInput(raw);
+                            if (price <= 0) {
+                                ctx.getSource().sendFeedback(Component.literal("[DonutFlipper] ")
+                                        .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+                                        .append(Component.literal("Invalid price. Example: /df setsell 12k").withStyle(ChatFormatting.RED)));
+                                return 0;
+                            }
+                            Minecraft mc = Minecraft.getInstance();
+                            if (mc.player == null || mc.player.getMainHandItem().isEmpty()) {
+                                ctx.getSource().sendFeedback(Component.literal("[DonutFlipper] ")
+                                        .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+                                        .append(Component.literal("Hold an item in your main hand to set its /sell price.").withStyle(ChatFormatting.RED)));
+                                return 0;
+                            }
+                            ItemStack held = mc.player.getMainHandItem();
+                            String itemId = BuiltInRegistries.ITEM.getKey(held.getItem()).toString();
+                            String name = PriceFormat.stripFormatting(held.getHoverName().getString());
+                            sellPriceDatabase.setManualPrice(itemId, name, price, SellPriceDatabase.SellCategory.CUSTOM);
+                            ctx.getSource().sendFeedback(Component.literal("[DonutFlipper] ")
+                                    .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+                                    .append(Component.literal("Set base /sell price for ").withStyle(ChatFormatting.WHITE))
+                                    .append(Component.literal(name).withStyle(ChatFormatting.AQUA))
+                                    .append(Component.literal(" to ").withStyle(ChatFormatting.WHITE))
+                                    .append(Component.literal(PriceFormat.format(price) + " ea").withStyle(ChatFormatting.GREEN)));
+                            return 1;
+                        })))
+                .then(ClientCommands.literal("mult")
+                        .then(ClientCommands.argument("multiplier", DoubleArgumentType.doubleArg(1.0, 5.0)).executes(ctx -> {
+                            double mult = Math.round(DoubleArgumentType.getDouble(ctx, "multiplier") * 10.0) / 10.0;
+                            config.sellMultiplier = Math.clamp(mult, 1.0, 5.0);
+                            config.save();
+                            ctx.getSource().sendFeedback(Component.literal("[DonutFlipper] ")
+                                    .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+                                    .append(Component.literal("Set /sell multiplier to ").withStyle(ChatFormatting.WHITE))
+                                    .append(Component.literal(String.format(Locale.US, "%.1fx", config.sellMultiplier)).withStyle(ChatFormatting.AQUA)));
+                            return 1;
+                        })))
                 .then(ClientCommands.literal("clear").executes(ctx -> {
                     flipAnalyzer.clearSessionDeals();
                     alertManager.clearToasts();
                     ctx.getSource().sendFeedback(Component.literal("[DonutFlipper] ")
                             .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
-                            .append(Component.literal("Cleared session flip deals.").withStyle(ChatFormatting.WHITE)));
+                            .append(Component.literal("Cleared session flip & scam history.").withStyle(ChatFormatting.WHITE)));
                     return 1;
                 }))
                 .then(ClientCommands.literal("resetmarket").executes(ctx -> {
@@ -144,7 +211,7 @@ public class DonutFlipperMod implements ClientModInitializer {
                     flipAnalyzer.injectDemoDeals();
                     ctx.getSource().sendFeedback(Component.literal("[DonutFlipper] ")
                             .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
-                            .append(Component.literal("Injected 3 demo flips + 1 $20M Totem SCAM — press " + getOpenGuiKeyName() + " to view in ClickGUI!")
+                            .append(Component.literal("Injected demo /SELL arb, AH flips & $20M Totem SCAM — press " + getOpenGuiKeyName() + " to view!")
                                     .withStyle(ChatFormatting.GREEN)));
                     return 1;
                 }));
@@ -164,8 +231,10 @@ public class DonutFlipperMod implements ClientModInitializer {
         for (int i = 0; i < limit; i++) {
             FlipAnalyzer.FlipEvaluation eval = deals.get(i);
             AuctionParser.AuctionListing l = eval.listing();
+            ChatFormatting badgeColor = eval.isSlashSellProfit() ? ChatFormatting.AQUA
+                    : (eval.tier() == FlipAnalyzer.DealTier.SNIPE ? ChatFormatting.GOLD : ChatFormatting.GREEN);
             source.sendFeedback(Component.literal(" • [" + eval.tier().badge + "] ")
-                    .withStyle(eval.tier() == FlipAnalyzer.DealTier.SNIPE ? ChatFormatting.GOLD : ChatFormatting.GREEN)
+                    .withStyle(badgeColor, ChatFormatting.BOLD)
                     .append(Component.literal(l.displayName() + (l.count() > 1 ? " x" + l.count() : "")).withStyle(ChatFormatting.WHITE))
                     .append(Component.literal(" @ " + PriceFormat.format(l.totalPrice())).withStyle(ChatFormatting.YELLOW))
                     .append(Component.literal(" → " + PriceFormat.formatSigned(eval.netProfit())
@@ -197,6 +266,7 @@ public class DonutFlipperMod implements ClientModInitializer {
 
     private void onClientTick(Minecraft mc) {
         marketDatabase.tickSave();
+        sellPriceDatabase.tickSave();
 
         if (pendingOpenGui) {
             pendingOpenGui = false;
@@ -210,7 +280,6 @@ public class DonutFlipperMod implements ClientModInitializer {
             return;
         }
 
-        // Toggle scanner hotkey
         while (toggleScannerKey.consumeClick()) {
             config.enabled = !config.enabled;
             config.save();
@@ -220,7 +289,6 @@ public class DonutFlipperMod implements ClientModInitializer {
                             .withStyle(config.enabled ? ChatFormatting.GREEN : ChatFormatting.RED)));
         }
 
-        // Open ClickGUI keybind + direct keyboard fallback (works even from inside /ah!)
         boolean openTriggered = false;
         while (openGuiKey.consumeClick()) {
             openTriggered = true;
@@ -246,7 +314,7 @@ public class DonutFlipperMod implements ClientModInitializer {
             return;
         }
 
-        // Scan open Auction House container screens every 4 ticks (5 times/sec)
+        // Scan open Auction House or /sell container screens every 4 ticks
         if (currentScreen instanceof AbstractContainerScreen<?> containerScreen) {
             scanTickCounter++;
             if (scanTickCounter >= 4) {
@@ -254,7 +322,7 @@ public class DonutFlipperMod implements ClientModInitializer {
                 flipAnalyzer.scanContainerScreen(containerScreen);
             }
         } else {
-            scanTickCounter = 4; // Scan immediately on first tick when AH opens
+            scanTickCounter = 4;
             if (flipAnalyzer.isCurrentlyInAuctionScreen()) {
                 flipAnalyzer.clearCurrentPage();
             }
@@ -287,6 +355,10 @@ public class DonutFlipperMod implements ClientModInitializer {
 
     public MarketDatabase getMarketDatabase() {
         return marketDatabase;
+    }
+
+    public SellPriceDatabase getSellPriceDatabase() {
+        return sellPriceDatabase;
     }
 
     public FlipAlertManager getAlertManager() {

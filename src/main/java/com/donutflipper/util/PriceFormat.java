@@ -13,7 +13,11 @@ public final class PriceFormat {
     );
 
     private static final Pattern LABELED_PRICE_PATTERN = Pattern.compile(
-            "(?i)(?:price|cost|buy\\s*now|bin|amount|bid|value|worth|selling\\s*for)\\s*[:\\-]?\\s*\\$?\\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\\.[0-9]+)?|[0-9]+(?:\\.[0-9]+)?)\\s*([kKmMbBtT])?"
+            "(?i)(?:price|cost|buy\\s*now|bin|amount|bid|selling\\s*for)\\s*[:\\-]?\\s*\\$?\\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\\.[0-9]+)?|[0-9]+(?:\\.[0-9]+)?)\\s*([kKmMbBtT])?"
+    );
+
+    private static final Pattern WORTH_PRICE_PATTERN = Pattern.compile(
+            "(?i)(?:sell\\s*(?:price|value|for)|worth|value)\\s*[:\\-]?\\s*\\$?\\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\\.[0-9]+)?|[0-9]+(?:\\.[0-9]+)?)\\s*([kKmMbBtT])?"
     );
 
     private static final Pattern DOLLAR_PATTERN = Pattern.compile(
@@ -63,6 +67,11 @@ public final class PriceFormat {
     public static double extractLabeledPrice(String loreLine) {
         String clean = stripFormatting(loreLine);
         if (clean.isEmpty()) return -1;
+        String lower = clean.toLowerCase(Locale.ROOT);
+        // Never confuse a "Sell Price:" / "Worth:" line with the AH buy price
+        if (lower.contains("sell price") || lower.contains("sell value") || lower.contains("worth")) {
+            return -1;
+        }
         Matcher m = LABELED_PRICE_PATTERN.matcher(clean);
         if (m.find()) {
             return extractMatch(m.group(1), m.group(2));
@@ -71,14 +80,30 @@ public final class PriceFormat {
     }
 
     /**
+     * Extracts a /sell or /worth value from item lore or chat (e.g. "Value: $40K", "Worth: $1,250", "Sell Price: $500").
+     * Returns -1 if not present or $0.
+     */
+    public static double extractWorthPrice(String line) {
+        String clean = stripFormatting(line);
+        if (clean.isEmpty()) return -1;
+        Matcher m = WORTH_PRICE_PATTERN.matcher(clean);
+        if (m.find()) {
+            return extractMatch(m.group(1), m.group(2));
+        }
+        return -1;
+    }
+
+    /**
      * Extracts a dollar-prefixed price from a lore line (e.g. "$450K" or "$12,500,000").
-     * Ignores lines that clearly look like seller names or unrelated stats.
+     * Ignores lines that clearly look like tax, fees, worth, or unrelated stats.
      */
     public static double extractDollarPrice(String loreLine) {
         String clean = stripFormatting(loreLine);
         if (clean.isEmpty()) return -1;
         String lower = clean.toLowerCase(Locale.ROOT);
-        if (lower.contains("tax") || lower.contains("fee") || lower.contains("balance") || lower.contains("profit")) {
+        if (lower.contains("tax") || lower.contains("fee") || lower.contains("balance")
+                || lower.contains("profit") || lower.contains("worth") || lower.contains("value")
+                || lower.contains("sell")) {
             return -1;
         }
         Matcher m = DOLLAR_PATTERN.matcher(clean);

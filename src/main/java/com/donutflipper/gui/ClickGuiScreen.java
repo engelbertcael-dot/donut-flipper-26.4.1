@@ -5,6 +5,7 @@ import com.donutflipper.config.FlipperConfig;
 import com.donutflipper.market.AuctionParser;
 import com.donutflipper.market.FlipAnalyzer;
 import com.donutflipper.market.MarketDatabase;
+import com.donutflipper.market.SellPriceDatabase;
 import com.donutflipper.market.WatchlistItem;
 import com.donutflipper.util.ColorUtil;
 import com.donutflipper.util.PriceFormat;
@@ -45,6 +46,7 @@ public class ClickGuiScreen extends Screen {
 
     public enum Tab {
         DEALS("Live Deals", "Active buy recommendations"),
+        SELL_PRICES("/Sell Prices", "DonutSMP /sell menu rates"),
         WATCHLIST("Watchlist", "Valuable DonutSMP items"),
         MARKET("Market Data", "Auto-learned AH prices"),
         SETTINGS("Settings", "Thresholds, alerts & theme");
@@ -60,9 +62,9 @@ public class ClickGuiScreen extends Screen {
 
     private enum DealFilter {
         ALL("All"),
+        SELL_ARB("/Sell"),
         SNIPES("Snipes"),
         BUY("Buy"),
-        WATCHLIST("Watchlist"),
         SCAMS("Scams");
 
         final String label;
@@ -77,12 +79,16 @@ public class ClickGuiScreen extends Screen {
         SEARCH,
         INLINE_BUY,
         INLINE_SELL,
+        INLINE_SLASH_SELL,
         MIN_PROFIT_DOLLARS,
+        MIN_SLASH_SELL_PROFIT,
         ADD_NAME,
         ADD_ITEM_ID,
         ADD_KEYWORD,
         ADD_MAX_BUY,
-        ADD_EST_SELL
+        ADD_EST_SELL,
+        ADD_SELL_ITEM_ID,
+        ADD_SELL_PRICE
     }
 
     private record HitRect(int x, int y, int w, int h, Runnable onLeftClick, Runnable onRightClick) {
@@ -109,6 +115,7 @@ public class ClickGuiScreen extends Screen {
     private Tab activeTab = Tab.DEALS;
     private DealFilter dealFilter = DealFilter.ALL;
     private WatchlistItem.Category watchlistCategory = null; // null = All
+    private SellPriceDatabase.SellCategory sellCategory = null; // null = All
 
     private double scrollOffset = 0.0;
     private double maxScrollOffset = 0.0;
@@ -118,8 +125,10 @@ public class ClickGuiScreen extends Screen {
     private TextFieldId focusedField = TextFieldId.NONE;
     private String searchQuery = "";
     private WatchlistItem editingWatchItem = null;
+    private SellPriceDatabase.SellPriceEntry editingSellEntry = null;
     private String inlineEditBuffer = "";
     private String minProfitBuffer = "";
+    private String minSlashSellBuffer = "";
 
     // Add Custom Watchlist Item form state
     private boolean showAddForm = false;
@@ -128,6 +137,11 @@ public class ClickGuiScreen extends Screen {
     private String addKeyword = "";
     private String addMaxBuy = "1.5m";
     private String addEstSell = "2.2m";
+
+    // Add Custom /Sell Item form state
+    private boolean showAddSellForm = false;
+    private String addSellItemId = "minecraft:bone_block";
+    private String addSellPrice = "12k";
 
     // Sliders & toggle animations
     private SliderZone activeSlider = null;
@@ -156,6 +170,7 @@ public class ClickGuiScreen extends Screen {
 
         FlipperConfig cfg = DonutFlipperMod.getInstance().getConfig();
         minProfitBuffer = PriceFormat.formatEditable(cfg.minProfitDollars);
+        minSlashSellBuffer = PriceFormat.formatEditable(cfg.minSlashSellProfit);
 
         if (winX < 0 || winY < 0) {
             if (cfg.guiX >= 0 && cfg.guiY >= 0) {
@@ -264,6 +279,7 @@ public class ClickGuiScreen extends Screen {
 
         switch (activeTab) {
             case DEALS -> renderDealsTab(g, bodyX, bodyY, bodyW, bodyH, cfg, theme, accent, open, mx, my);
+            case SELL_PRICES -> renderSellPricesTab(g, bodyX, bodyY, bodyW, bodyH, cfg, theme, accent, open, dt, mx, my);
             case WATCHLIST -> renderWatchlistTab(g, bodyX, bodyY, bodyW, bodyH, cfg, theme, accent, open, dt, mx, my);
             case MARKET -> renderMarketTab(g, bodyX, bodyY, bodyW, bodyH, cfg, theme, accent, open, mx, my);
             case SETTINGS -> renderSettingsTab(g, bodyX, bodyY, bodyW, bodyH, cfg, theme, accent, open, dt, mx, my);
@@ -306,6 +322,7 @@ public class ClickGuiScreen extends Screen {
             DonutFlipperMod.getInstance().getConfig().save();
             DonutFlipperMod.getInstance().getMarketDatabase().saveWatchlist();
             DonutFlipperMod.getInstance().getMarketDatabase().saveMarket();
+            DonutFlipperMod.getInstance().getSellPriceDatabase().save();
             flashStatus("Saved!");
         }, null));
     }
@@ -339,6 +356,7 @@ public class ClickGuiScreen extends Screen {
             // Live count badge on right of sidebar tab
             String badge = switch (tab) {
                 case DEALS -> String.valueOf(mod.getFlipAnalyzer().getSessionDeals().size());
+                case SELL_PRICES -> String.format(Locale.US, "%.1fx", cfg.sellMultiplier);
                 case WATCHLIST -> String.valueOf(mod.getMarketDatabase().getWatchlist().stream().filter(i -> i.enabled).count());
                 case MARKET -> String.valueOf(mod.getMarketDatabase().getTrackedMarketCount());
                 case SETTINGS -> "";
@@ -347,10 +365,12 @@ public class ClickGuiScreen extends Screen {
                 int bw = font.width(badge) + 8;
                 int bx = x + w - pad - bw - 4;
                 int by = ry + 8;
-                int badgeColor = (tab == Tab.DEALS && !badge.equals("0")) ? 0x10B981 : (selected ? accent : theme.border);
+                int badgeColor = (tab == Tab.DEALS && !badge.equals("0")) ? 0x10B981
+                        : (tab == Tab.SELL_PRICES ? 0x00E5FF : (selected ? accent : theme.border));
                 UiDraw.fillRounded(g, bx, by, bw, 12, 3, ColorUtil.withAlpha(badgeColor, 0.25f * open));
                 g.centeredText(font, badge, bx + bw / 2, by + 2,
-                        ColorUtil.withAlpha(tab == Tab.DEALS && !badge.equals("0") ? 0x6EE7B7 : theme.textPrimary, open));
+                        ColorUtil.withAlpha(tab == Tab.DEALS && !badge.equals("0") ? 0x6EE7B7
+                                : (tab == Tab.SELL_PRICES ? 0x67E8F9 : theme.textPrimary), open));
             }
 
             Tab targetTab = tab;
@@ -432,7 +452,7 @@ public class ClickGuiScreen extends Screen {
             int pw = font.width(pillLabel) + 10;
             boolean sel = dealFilter == f;
             boolean hov = UiDraw.isHovered(mx, my, px, curY, pw, 20);
-            int pillAccent = f == DealFilter.SCAMS ? 0xFF2E4C : accent;
+            int pillAccent = f == DealFilter.SCAMS ? 0xFF2E4C : (f == DealFilter.SELL_ARB ? 0x00E5FF : accent);
             UiDraw.fillRounded(g, px, curY, pw, 20, 4, ColorUtil.withAlpha(sel ? pillAccent : theme.bgCard, (sel ? 0.25f : (hov ? 0.9f : 0.72f)) * open));
             UiDraw.outlineRounded(g, px, curY, pw, 20, 4, ColorUtil.withAlpha(sel ? pillAccent : (f == DealFilter.SCAMS && !allScams.isEmpty() ? 0xFF2E4C : theme.border), 0.75f * open));
             g.centeredText(font, pillLabel, px + pw / 2, curY + 6, ColorUtil.withAlpha(sel ? theme.textPrimary : (f == DealFilter.SCAMS && !allScams.isEmpty() ? 0xFF6B81 : theme.textMuted), open));
@@ -476,9 +496,9 @@ public class ClickGuiScreen extends Screen {
         List<FlipAnalyzer.FlipEvaluation> filtered = new ArrayList<>();
         String q = searchQuery.toLowerCase(Locale.ROOT).trim();
         for (FlipAnalyzer.FlipEvaluation eval : sourceList) {
+            if (dealFilter == DealFilter.SELL_ARB && !eval.isSlashSellProfit()) continue;
             if (dealFilter == DealFilter.SNIPES && eval.tier() != FlipAnalyzer.DealTier.SNIPE) continue;
             if (dealFilter == DealFilter.BUY && eval.tier() != FlipAnalyzer.DealTier.BUY) continue;
-            if (dealFilter == DealFilter.WATCHLIST && !eval.watchlistTriggered()) continue;
             if (!q.isEmpty() && !eval.listing().displayName().toLowerCase(Locale.ROOT).contains(q)
                     && !eval.listing().seller().toLowerCase(Locale.ROOT).contains(q)) {
                 continue;
@@ -558,8 +578,11 @@ public class ClickGuiScreen extends Screen {
                         g.text(font, roiStr, cardX + cardW - rw - 28, ry + 20, ColorUtil.withAlpha(ColorUtil.brighten(tierColor, 0.25f), open), false);
 
                         String age = formatAge(now - eval.evaluatedAtMs());
+                        String targetLabel = eval.isSlashSellProfit()
+                                ? ("/sell " + PriceFormat.format(eval.slashSellTotal()) + " (0% tax)")
+                                : ("Est " + PriceFormat.format(eval.estimatedTotalResale()));
                         String meta = "Buy " + PriceFormat.format(l.totalPrice())
-                                + "  →  Est " + PriceFormat.format(eval.estimatedTotalResale())
+                                + "  →  " + targetLabel
                                 + "   •   Seller: " + l.seller()
                                 + "   •   " + age;
                         UiDraw.drawClippedText(g, font, meta, cardX + 35, ry + 24, cardW - 155, ColorUtil.withAlpha(theme.textMuted, 0.95f * open));
@@ -589,7 +612,201 @@ public class ClickGuiScreen extends Screen {
     }
 
     // =========================================================================
-    // TAB 2: WATCHLIST (VALUABLE ITEMS)
+    // TAB 2: /SELL PRICES (DONUTSMP /SELL ARBITRAGE)
+    // =========================================================================
+    private void renderSellPricesTab(GuiGraphicsExtractor g, int x, int y, int w, int h, FlipperConfig cfg, FlipperConfig.ThemePreset theme, int accent, float open, float dt, int mx, int my) {
+        SellPriceDatabase sellDb = DonutFlipperMod.getInstance().getSellPriceDatabase();
+        int pad = 12;
+        int curY = y + 10;
+
+        // 1. Sell Multiplier Quick-Picker Banner
+        int multCardH = 30;
+        UiDraw.fillRounded(g, x + pad, curY, w - pad * 2, multCardH, 5, ColorUtil.withAlpha(theme.bgCard, 0.88f * open));
+        UiDraw.outlineRounded(g, x + pad, curY, w - pad * 2, multCardH, 5, ColorUtil.withAlpha(0x00E5FF, 0.50f * open));
+        g.text(font, "Your /sell Multiplier:", x + pad + 9, curY + 11, ColorUtil.withAlpha(theme.textPrimary, open), false);
+        String multStr = String.format(Locale.US, "%.1fx", cfg.sellMultiplier);
+        g.text(font, multStr, x + pad + 114, curY + 11, ColorUtil.withAlpha(0x00E5FF, open), false);
+
+        double[] presets = {1.0, 1.5, 2.0, 2.4, 3.0};
+        int px = x + w - pad - 8;
+        for (int i = presets.length - 1; i >= 0; i--) {
+            double val = presets[i];
+            String lbl = String.format(Locale.US, "%.1fx", val);
+            int pw = font.width(lbl) + 10;
+            px -= pw;
+            boolean sel = Math.abs(cfg.sellMultiplier - val) < 0.05;
+            boolean hov = UiDraw.isHovered(mx, my, px, curY + 6, pw, 18);
+            UiDraw.fillRounded(g, px, curY + 6, pw, 18, 3, ColorUtil.withAlpha(sel ? 0x00E5FF : theme.bgBase, (sel ? 0.28f : (hov ? 0.95f : 0.78f)) * open));
+            UiDraw.outlineRounded(g, px, curY + 6, pw, 18, 3, ColorUtil.withAlpha(sel ? 0x00E5FF : theme.border, 0.78f * open));
+            g.centeredText(font, lbl, px + pw / 2, curY + 11, ColorUtil.withAlpha(sel ? 0x67E8F9 : theme.textMuted, open));
+            hitRects.add(new HitRect(px, curY + 6, pw, 18, () -> {
+                cfg.sellMultiplier = val;
+                cfg.save();
+                flashStatus("Mult " + lbl + "!");
+            }, null));
+            px -= 4;
+        }
+        curY += multCardH + 8;
+
+        // 2. Search + Add + Defaults
+        int searchW = 160;
+        drawTextInput(g, x + pad, curY, searchW, 20, TextFieldId.SEARCH, searchQuery, "Search /sell items...", theme, accent, open, mx, my);
+
+        int addW = 86;
+        int resetW = 54;
+        int resetX = x + w - pad - resetW;
+        int addX = resetX - addW - 5;
+
+        boolean addHov = UiDraw.isHovered(mx, my, addX, curY, addW, 20);
+        UiDraw.fillRounded(g, addX, curY, addW, 20, 4, ColorUtil.withAlpha(showAddSellForm ? 0x10B981 : 0x00E5FF, (showAddSellForm || addHov ? 0.30f : 0.18f) * open));
+        UiDraw.outlineRounded(g, addX, curY, addW, 20, 4, ColorUtil.withAlpha(showAddSellForm ? 0x10B981 : 0x00E5FF, 0.8f * open));
+        g.centeredText(font, showAddSellForm ? "Close Form" : "+ Add Item", addX + addW / 2, curY + 6, ColorUtil.withAlpha(theme.textPrimary, open));
+        hitRects.add(new HitRect(addX, curY, addW, 20, () -> showAddSellForm = !showAddSellForm, null));
+
+        boolean rstHov = UiDraw.isHovered(mx, my, resetX, curY, resetW, 20);
+        UiDraw.fillRounded(g, resetX, curY, resetW, 20, 4, ColorUtil.withAlpha(rstHov ? 0xEF4444 : theme.bgCard, (rstHov ? 0.25f : 0.78f) * open));
+        UiDraw.outlineRounded(g, resetX, curY, resetW, 20, 4, ColorUtil.withAlpha(rstHov ? 0xEF4444 : theme.border, 0.75f * open));
+        g.centeredText(font, "Defaults", resetX + resetW / 2, curY + 6, ColorUtil.withAlpha(theme.textPrimary, open));
+        hitRects.add(new HitRect(resetX, curY, resetW, 20, () -> {
+            sellDb.resetDefaults();
+            flashStatus("/sell Reset!");
+        }, null));
+
+        curY += 26;
+
+        // 3. Category Pills
+        int cx = x + pad;
+        cx = drawSellCategoryPill(g, cx, curY, "All", null, theme, 0x00E5FF, open, mx, my);
+        for (SellPriceDatabase.SellCategory cat : SellPriceDatabase.SellCategory.values()) {
+            cx = drawSellCategoryPill(g, cx, curY, cat.label, cat, theme, 0x00E5FF, open, mx, my);
+        }
+        curY += 24;
+
+        // Optional inline Add /Sell Price form
+        if (showAddSellForm) {
+            int formH = 42;
+            UiDraw.fillRounded(g, x + pad, curY, w - pad * 2, formH, 5, ColorUtil.withAlpha(theme.bgCard, 0.94f * open));
+            UiDraw.outlineRounded(g, x + pad, curY, w - pad * 2, formH, 5, ColorUtil.withAlpha(0x00E5FF, 0.65f * open));
+
+            int fx = x + pad + 8;
+            int fy = curY + 7;
+            g.text(font, "Item ID", fx, fy, ColorUtil.withAlpha(theme.textMuted, open), false);
+            drawTextInput(g, fx, fy + 10, 180, 18, TextFieldId.ADD_SELL_ITEM_ID, addSellItemId, "minecraft:bone_block", theme, 0x00E5FF, open, mx, my);
+
+            g.text(font, "Base /sell Price (1x)", fx + 188, fy, ColorUtil.withAlpha(theme.textMuted, open), false);
+            drawTextInput(g, fx + 188, fy + 10, 110, 18, TextFieldId.ADD_SELL_PRICE, addSellPrice, "e.g. 12k", theme, 0x00E5FF, open, mx, my);
+
+            int btnX = x + w - pad - 82;
+            boolean okHov = UiDraw.isHovered(mx, my, btnX, fy + 10, 74, 18);
+            UiDraw.fillRounded(g, btnX, fy + 10, 74, 18, 4, ColorUtil.withAlpha(0x00E5FF, (okHov ? 0.38f : 0.22f) * open));
+            UiDraw.outlineRounded(g, btnX, fy + 10, 74, 18, 4, ColorUtil.withAlpha(0x00E5FF, 0.85f * open));
+            g.centeredText(font, "Save /Sell", btnX + 37, fy + 15, ColorUtil.withAlpha(0xFFFFFF, open));
+            hitRects.add(new HitRect(btnX, fy + 10, 74, 18, this::submitAddSellItem, null));
+
+            curY += formH + 8;
+        }
+
+        // Column headers
+        int hdrX = x + pad;
+        int hdrW = w - pad * 2 - 4;
+        g.text(font, "ITEM (Open /sell or run /worth to auto-learn exact rates!)", hdrX + 4, curY, ColorUtil.withAlpha(theme.textMuted, 0.80f * open), false);
+        g.text(font, "BASE 1x", hdrX + hdrW - 186, curY, ColorUtil.withAlpha(0x00E5FF, 0.90f * open), false);
+        g.text(font, "YOUR " + multStr, hdrX + hdrW - 102, curY, ColorUtil.withAlpha(0x34D399, 0.90f * open), false);
+        curY += 13;
+
+        int listY = curY;
+        int listH = (y + h) - listY - 8;
+
+        List<SellPriceDatabase.SellPriceEntry> entries = new ArrayList<>();
+        String q = searchQuery.toLowerCase(Locale.ROOT).trim();
+        for (SellPriceDatabase.SellPriceEntry e : sellDb.getSortedEntries()) {
+            if (sellCategory != null && e.category != sellCategory) continue;
+            if (!q.isEmpty() && !e.displayName.toLowerCase(Locale.ROOT).contains(q)
+                    && !e.itemId.toLowerCase(Locale.ROOT).contains(q)) {
+                continue;
+            }
+            entries.add(e);
+        }
+
+        int rowH = 32;
+        int rowGap = 4;
+        maxScrollOffset = Math.max(0.0, entries.size() * (rowH + rowGap) - listH);
+        scrollOffset = Math.clamp(scrollOffset, 0.0, maxScrollOffset);
+
+        g.enableScissor(x, listY, x + w, listY + listH);
+        int ry = listY - (int) Math.round(scrollOffset);
+        boolean inBody = my >= listY && my <= listY + listH;
+
+        for (SellPriceDatabase.SellPriceEntry e : entries) {
+            if (ry + rowH >= listY && ry <= listY + listH) {
+                int cardX = x + pad;
+                int cardW = w - pad * 2 - 4;
+                UiDraw.fillRounded(g, cardX, ry, cardW, rowH, 5, ColorUtil.withAlpha(theme.bgCard, (e.enabled ? 0.84f : 0.45f) * open));
+                UiDraw.outlineRounded(g, cardX, ry, cardW, rowH, 5, ColorUtil.withAlpha(e.enabled ? theme.border : ColorUtil.darken(theme.border, 0.3f), 0.68f * open));
+
+                float anim = stepAnim("sell_" + e.itemId, e.enabled, dt);
+                int swX = cardX + 7;
+                int swY = ry + 10;
+                UiDraw.drawToggleSwitch(g, swX, swY, 24, 12, anim, 0x00E5FF, ColorUtil.withAlpha(theme.border, 0.85f * open));
+                if (inBody) {
+                    hitRects.add(new HitRect(swX - 2, swY - 2, 28, 16, () -> {
+                        e.enabled = !e.enabled;
+                        sellDb.save();
+                    }, null));
+                }
+
+                g.item(UiDraw.resolveIcon(e.itemId), cardX + 36, ry + 8);
+                int textMaxW = cardW - 252;
+                UiDraw.drawClippedText(g, font, e.displayName, cardX + 56, ry + 5, textMaxW,
+                        ColorUtil.withAlpha(e.enabled ? theme.textPrimary : theme.textMuted, open));
+                UiDraw.drawClippedText(g, font, e.category.label + " • " + e.source, cardX + 56, ry + 18, textMaxW,
+                        ColorUtil.withAlpha(theme.textMuted, 0.80f * open));
+
+                // Clickable Base 1x price box
+                int baseBoxX = cardX + cardW - 188;
+                int boxW = 74;
+                int boxY = ry + 7;
+                boolean editing = focusedField == TextFieldId.INLINE_SLASH_SELL && editingSellEntry == e;
+                String baseDisplay = editing ? inlineEditBuffer : PriceFormat.format(e.baseUnitPrice);
+                drawInlinePriceBox(g, baseBoxX, boxY, boxW, 18, baseDisplay, editing, 0x00E5FF, theme, open, mx, my);
+                if (inBody) {
+                    hitRects.add(new HitRect(baseBoxX, boxY, boxW, 18, () -> {
+                        commitInlineEdit();
+                        editingSellEntry = e;
+                        focusedField = TextFieldId.INLINE_SLASH_SELL;
+                        inlineEditBuffer = PriceFormat.formatEditable(e.baseUnitPrice);
+                    }, null));
+                }
+
+                // Effective payout at user's multiplier
+                double effective = e.baseUnitPrice * Math.max(1.0, cfg.sellMultiplier);
+                g.text(font, PriceFormat.format(effective), cardX + cardW - 102, ry + 12, ColorUtil.withAlpha(0x34D399, open), false);
+
+                // Delete button
+                int delX = cardX + cardW - 22;
+                int delY = ry + 8;
+                boolean delHov = UiDraw.isHovered(mx, my, delX, delY, 15, 16);
+                UiDraw.fillRounded(g, delX, delY, 15, 16, 3, ColorUtil.withAlpha(delHov ? 0xEF4444 : theme.bgBase, 0.78f * open));
+                g.centeredText(font, "×", delX + 8, delY + 4, ColorUtil.withAlpha(delHov ? 0xFFFFFF : theme.textMuted, open));
+                if (inBody) {
+                    String idToRemove = e.itemId;
+                    hitRects.add(new HitRect(delX, delY, 15, 16, () -> {
+                        if (editingSellEntry == e) {
+                            editingSellEntry = null;
+                            focusedField = TextFieldId.NONE;
+                        }
+                        sellDb.removeEntry(idToRemove);
+                    }, null));
+                }
+            }
+            ry += rowH + rowGap;
+        }
+        g.disableScissor();
+        drawScrollbar(g, x + w - 6, listY, listH, theme, open);
+    }
+
+    // =========================================================================
+    // TAB 3: WATCHLIST (VALUABLE ITEMS)
     // =========================================================================
     private void renderWatchlistTab(GuiGraphicsExtractor g, int x, int y, int w, int h, FlipperConfig cfg, FlipperConfig.ThemePreset theme, int accent, float open, float dt, int mx, int my) {
         MarketDatabase db = DonutFlipperMod.getInstance().getMarketDatabase();
@@ -981,7 +1198,41 @@ public class ClickGuiScreen extends Screen {
                 });
 
         curY += 8;
-        // SECTION 2: Scam Protection
+        // SECTION 2: /sell Menu Arbitrage
+        curY = drawSectionHeader(g, cx, curY, "/SELL MENU ARBITRAGE (INSTANT 0% TAX PROFIT)", 0x00E5FF, open);
+
+        curY = drawToggleRow(g, cx, curY, cw, "slash_sell_scan", "Enable /ah → /sell Profit Scanner",
+                "Highlights AH items & filled Shulkers that sell for instant profit on /sell",
+                cfg.enableSlashSellScan, theme, 0x00E5FF, open, dt, mx, my, inBody, () -> {
+                    cfg.enableSlashSellScan = !cfg.enableSlashSellScan;
+                    cfg.save();
+                });
+
+        curY = drawSliderRow(g, cx, curY, cw, "Your /sell Multiplier", "Multiplies base /sell prices (e.g. 1.0x, 2.4x — or run /df mult 2.4)",
+                cfg.sellMultiplier, 1.0, 5.0, String.format(Locale.US, "%.1fx", cfg.sellMultiplier),
+                theme, 0x00E5FF, open, inBody, v -> {
+                    cfg.sellMultiplier = Math.round(v * 10.0) / 10.0;
+                    cfg.save();
+                });
+
+        curY = drawMinSlashSellProfitRow(g, cx, curY, cw, cfg, theme, 0x00E5FF, open, mx, my, inBody);
+
+        curY = drawToggleRow(g, cx, curY, cw, "auto_learn_sell", "Auto-Learn /sell & /worth Prices",
+                "Automatically updates exact server /sell prices from /sell GUI & /worth chat",
+                cfg.autoLearnSellPrices, theme, 0x00E5FF, open, dt, mx, my, inBody, () -> {
+                    cfg.autoLearnSellPrices = !cfg.autoLearnSellPrices;
+                    cfg.save();
+                });
+
+        curY = drawToggleRow(g, cx, curY, cw, "srv_mult_worth", "Server /sell Shows Multiplied Worth",
+                "Enable if DonutSMP already applies your multiplier inside /sell tooltips",
+                cfg.serverShowsMultipliedWorth, theme, 0x00E5FF, open, dt, mx, my, inBody, () -> {
+                    cfg.serverShowsMultipliedWorth = !cfg.serverShowsMultipliedWorth;
+                    cfg.save();
+                });
+
+        curY += 8;
+        // SECTION 3: Scam Protection
         curY = drawSectionHeader(g, cx, curY, "SCAM PROTECTION (K/M BAIT & FAKE ITEMS)", 0xFF2E4C, open);
 
         curY = drawToggleRow(g, cx, curY, cw, "detect_scams", "Enable Scam Detector",
@@ -1176,6 +1427,21 @@ public class ClickGuiScreen extends Screen {
         return x + pw + 4;
     }
 
+    private int drawSellCategoryPill(GuiGraphicsExtractor g, int x, int y, String label, SellPriceDatabase.SellCategory cat, FlipperConfig.ThemePreset theme, int accent, float open, int mx, int my) {
+        int pw = font.width(label) + 12;
+        boolean sel = sellCategory == cat;
+        boolean hov = UiDraw.isHovered(mx, my, x, y, pw, 18);
+        int pillAccent = cat != null ? cat.color : accent;
+        UiDraw.fillRounded(g, x, y, pw, 18, 4, ColorUtil.withAlpha(sel ? pillAccent : theme.bgCard, (sel ? 0.25f : (hov ? 0.9f : 0.72f)) * open));
+        UiDraw.outlineRounded(g, x, y, pw, 18, 4, ColorUtil.withAlpha(sel ? pillAccent : theme.border, 0.75f * open));
+        g.centeredText(font, label, x + pw / 2, y + 5, ColorUtil.withAlpha(sel ? theme.textPrimary : theme.textMuted, open));
+        hitRects.add(new HitRect(x, y, pw, 18, () -> {
+            sellCategory = cat;
+            scrollOffset = 0;
+        }, null));
+        return x + pw + 4;
+    }
+
     private void drawTextInput(GuiGraphicsExtractor g, int x, int y, int w, int h, TextFieldId id, String value, String placeholder, FlipperConfig.ThemePreset theme, int accent, float open, int mx, int my) {
         boolean focused = focusedField == id;
         boolean hover = UiDraw.isHovered(mx, my, x, y, w, h);
@@ -1201,6 +1467,8 @@ public class ClickGuiScreen extends Screen {
             else if (id == TextFieldId.ADD_KEYWORD) addKeyword = "";
             else if (id == TextFieldId.ADD_MAX_BUY) addMaxBuy = "";
             else if (id == TextFieldId.ADD_EST_SELL) addEstSell = "";
+            else if (id == TextFieldId.ADD_SELL_ITEM_ID) addSellItemId = "";
+            else if (id == TextFieldId.ADD_SELL_PRICE) addSellPrice = "";
         }));
     }
 
@@ -1309,6 +1577,30 @@ public class ClickGuiScreen extends Screen {
         return y + rh + 5;
     }
 
+    private int drawMinSlashSellProfitRow(GuiGraphicsExtractor g, int x, int y, int w, FlipperConfig cfg, FlipperConfig.ThemePreset theme, int accent, float open, int mx, int my, boolean inBody) {
+        int rh = 34;
+        UiDraw.fillRounded(g, x, y, w, rh, 5, ColorUtil.withAlpha(theme.bgCard, 0.80f * open));
+        UiDraw.outlineRounded(g, x, y, w, rh, 5, ColorUtil.withAlpha(theme.border, 0.55f * open));
+
+        int boxW = 92;
+        int boxX = x + w - boxW - 10;
+        UiDraw.drawClippedText(g, font, "Min /sell Instant Profit ($)", x + 10, y + 6, boxX - x - 16, ColorUtil.withAlpha(theme.textPrimary, open));
+        UiDraw.drawClippedText(g, font, "Minimum guaranteed cash profit via /sell (e.g. 10k, 100k)", x + 10, y + 19, boxX - x - 16, ColorUtil.withAlpha(theme.textMuted, 0.80f * open));
+
+        boolean editing = focusedField == TextFieldId.MIN_SLASH_SELL_PROFIT;
+        String display = editing ? minSlashSellBuffer : PriceFormat.format(cfg.minSlashSellProfit);
+        drawInlinePriceBox(g, boxX, y + 8, boxW, 18, display, editing, 0x00E5FF, theme, open, mx, my);
+
+        if (inBody) {
+            hitRects.add(new HitRect(boxX, y + 8, boxW, 18, () -> {
+                commitInlineEdit();
+                focusedField = TextFieldId.MIN_SLASH_SELL_PROFIT;
+                minSlashSellBuffer = PriceFormat.formatEditable(cfg.minSlashSellProfit);
+            }, null));
+        }
+        return y + rh + 5;
+    }
+
     private void drawScrollbar(GuiGraphicsExtractor g, int x, int y, int h, FlipperConfig.ThemePreset theme, float open) {
         if (maxScrollOffset <= 1.0) return;
         g.fill(x, y + 2, x + 3, y + h - 2, ColorUtil.withAlpha(theme.border, 0.35f * open));
@@ -1342,6 +1634,15 @@ public class ClickGuiScreen extends Screen {
                 flashStatus("Sell value updated!");
             }
             editingWatchItem = null;
+        } else if (focusedField == TextFieldId.INLINE_SLASH_SELL && editingSellEntry != null) {
+            double parsed = PriceFormat.parseInput(inlineEditBuffer);
+            if (parsed > 0) {
+                editingSellEntry.baseUnitPrice = parsed;
+                editingSellEntry.source = "Manual";
+                DonutFlipperMod.getInstance().getSellPriceDatabase().save();
+                flashStatus("/sell price saved!");
+            }
+            editingSellEntry = null;
         } else if (focusedField == TextFieldId.MIN_PROFIT_DOLLARS) {
             double parsed = PriceFormat.parseInput(minProfitBuffer);
             if (parsed >= 0) {
@@ -1350,7 +1651,32 @@ public class ClickGuiScreen extends Screen {
                 flashStatus("Min profit updated!");
             }
             minProfitBuffer = PriceFormat.formatEditable(cfg.minProfitDollars);
+        } else if (focusedField == TextFieldId.MIN_SLASH_SELL_PROFIT) {
+            double parsed = PriceFormat.parseInput(minSlashSellBuffer);
+            if (parsed >= 1) {
+                cfg.minSlashSellProfit = parsed;
+                cfg.save();
+                flashStatus("/sell min updated!");
+            }
+            minSlashSellBuffer = PriceFormat.formatEditable(cfg.minSlashSellProfit);
         }
+    }
+
+    private void submitAddSellItem() {
+        double price = PriceFormat.parseInput(addSellPrice);
+        String itemId = addSellItemId.trim();
+        if (!itemId.isEmpty() && !itemId.contains(":")) {
+            itemId = "minecraft:" + itemId.toLowerCase(Locale.ROOT).replace(' ', '_');
+        }
+        if (itemId.isEmpty() || price <= 0) {
+            flashStatus("Enter valid ID & price!");
+            return;
+        }
+        String label = AuctionParser.prettifyItemId(itemId);
+        DonutFlipperMod.getInstance().getSellPriceDatabase().setManualPrice(itemId, label, price, SellPriceDatabase.SellCategory.CUSTOM);
+        showAddSellForm = false;
+        focusedField = TextFieldId.NONE;
+        flashStatus("Saved " + label + "!");
     }
 
     private void submitAddWatchlistItem() {
@@ -1477,6 +1803,8 @@ public class ClickGuiScreen extends Screen {
             if (key == InputConstants.KEY_RETURN || key == InputConstants.KEY_NUMPADENTER) {
                 if (focusedField == TextFieldId.ADD_EST_SELL) {
                     submitAddWatchlistItem();
+                } else if (focusedField == TextFieldId.ADD_SELL_PRICE) {
+                    submitAddSellItem();
                 } else {
                     commitInlineEdit();
                     focusedField = TextFieldId.NONE;
@@ -1485,6 +1813,7 @@ public class ClickGuiScreen extends Screen {
             }
             if (key == InputConstants.KEY_ESCAPE) {
                 editingWatchItem = null;
+                editingSellEntry = null;
                 focusedField = TextFieldId.NONE;
                 return true;
             }
@@ -1532,13 +1861,16 @@ public class ClickGuiScreen extends Screen {
     private void appendToActiveField(String ch) {
         switch (focusedField) {
             case SEARCH -> { if (searchQuery.length() < 28) searchQuery += ch; }
-            case INLINE_BUY, INLINE_SELL -> { if (inlineEditBuffer.length() < 16) inlineEditBuffer += ch; }
+            case INLINE_BUY, INLINE_SELL, INLINE_SLASH_SELL -> { if (inlineEditBuffer.length() < 16) inlineEditBuffer += ch; }
             case MIN_PROFIT_DOLLARS -> { if (minProfitBuffer.length() < 16) minProfitBuffer += ch; }
+            case MIN_SLASH_SELL_PROFIT -> { if (minSlashSellBuffer.length() < 16) minSlashSellBuffer += ch; }
             case ADD_NAME -> { if (addName.length() < 28) addName += ch; }
             case ADD_ITEM_ID -> { if (addItemId.length() < 42) addItemId += ch; }
             case ADD_KEYWORD -> { if (addKeyword.length() < 24) addKeyword += ch; }
             case ADD_MAX_BUY -> { if (addMaxBuy.length() < 16) addMaxBuy += ch; }
             case ADD_EST_SELL -> { if (addEstSell.length() < 16) addEstSell += ch; }
+            case ADD_SELL_ITEM_ID -> { if (addSellItemId.length() < 42) addSellItemId += ch; }
+            case ADD_SELL_PRICE -> { if (addSellPrice.length() < 16) addSellPrice += ch; }
             default -> {}
         }
     }
@@ -1546,13 +1878,16 @@ public class ClickGuiScreen extends Screen {
     private void backspaceActiveField() {
         switch (focusedField) {
             case SEARCH -> searchQuery = dropLast(searchQuery);
-            case INLINE_BUY, INLINE_SELL -> inlineEditBuffer = dropLast(inlineEditBuffer);
+            case INLINE_BUY, INLINE_SELL, INLINE_SLASH_SELL -> inlineEditBuffer = dropLast(inlineEditBuffer);
             case MIN_PROFIT_DOLLARS -> minProfitBuffer = dropLast(minProfitBuffer);
+            case MIN_SLASH_SELL_PROFIT -> minSlashSellBuffer = dropLast(minSlashSellBuffer);
             case ADD_NAME -> addName = dropLast(addName);
             case ADD_ITEM_ID -> addItemId = dropLast(addItemId);
             case ADD_KEYWORD -> addKeyword = dropLast(addKeyword);
             case ADD_MAX_BUY -> addMaxBuy = dropLast(addMaxBuy);
             case ADD_EST_SELL -> addEstSell = dropLast(addEstSell);
+            case ADD_SELL_ITEM_ID -> addSellItemId = dropLast(addSellItemId);
+            case ADD_SELL_PRICE -> addSellPrice = dropLast(addSellPrice);
             default -> {}
         }
     }

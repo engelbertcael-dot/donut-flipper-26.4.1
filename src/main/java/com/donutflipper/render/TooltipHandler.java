@@ -52,6 +52,21 @@ public final class TooltipHandler {
                 return;
             }
 
+            if (eval.isSlashSellProfit()) {
+                String roiStr = String.format(Locale.US, "+%.1f%% ROI", eval.roiPercent());
+                lines.add(Component.literal("━━━ ⚡ INSTANT /SELL PROFIT ━━━").withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD));
+                lines.add(Component.literal("⚡ BUY & /SELL NOW! ")
+                        .withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD)
+                        .append(Component.literal("(" + PriceFormat.formatSigned(eval.slashSellProfit()) + " | " + roiStr + ")")
+                                .withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD)));
+                lines.add(Component.literal("/sell Payout: ").withStyle(ChatFormatting.GRAY)
+                        .append(Component.literal(PriceFormat.format(eval.slashSellTotal())).withStyle(ChatFormatting.AQUA))
+                        .append(Component.literal("  (0% tax, guaranteed instant cash!)").withStyle(ChatFormatting.DARK_GRAY)));
+                lines.add(Component.literal("Source: ").withStyle(ChatFormatting.DARK_GRAY)
+                        .append(Component.literal(eval.sourceLabel()).withStyle(ChatFormatting.GRAY)));
+                return;
+            }
+
             lines.add(Component.literal("━━━ DonutFlipper ━━━").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
 
             if (eval.tier() == FlipAnalyzer.DealTier.UNKNOWN) {
@@ -97,6 +112,13 @@ public final class TooltipHandler {
                         .append(Component.literal(PriceFormat.format(listing.unitPrice())).withStyle(ChatFormatting.YELLOW))
                         .append(Component.literal(" vs Est. ").withStyle(ChatFormatting.GRAY))
                         .append(Component.literal(PriceFormat.format(eval.estimatedUnitValue())).withStyle(ChatFormatting.AQUA)));
+            }
+
+            if (eval.slashSellTotal() > 0) {
+                lines.add(Component.literal("/sell Payout: ").withStyle(ChatFormatting.GRAY)
+                        .append(Component.literal(PriceFormat.format(eval.slashSellTotal())).withStyle(ChatFormatting.AQUA))
+                        .append(Component.literal(" (" + PriceFormat.formatSigned(eval.slashSellProfit()) + " vs AH)")
+                                .withStyle(eval.slashSellProfit() >= 0 ? ChatFormatting.GREEN : ChatFormatting.DARK_GRAY)));
             }
 
             lines.add(Component.literal("Source: ").withStyle(ChatFormatting.DARK_GRAY)

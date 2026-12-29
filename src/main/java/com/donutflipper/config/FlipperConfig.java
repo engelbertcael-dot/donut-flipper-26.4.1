@@ -76,6 +76,13 @@ public class FlipperConfig {
     public boolean highlightScamSlots = true;    // Draw crimson red warning overlay on SCAM slots inside /ah
     public boolean scamAlerts = true;            // Warn via chat, low chime & HUD toast when a scam appears on /ah
 
+    // /sell menu arbitrage settings
+    public boolean enableSlashSellScan = true;        // Check every /ah listing (and filled shulkers) for instant /sell profit
+    public double sellMultiplier = 1.0;               // Your DonutSMP personal /sell multiplier (e.g. 1.0x, 1.5x, 2.4x)
+    public double minSlashSellProfit = 10_000.0;      // Minimum guaranteed net profit ($) via /sell to trigger /SELL alert
+    public boolean autoLearnSellPrices = true;        // Automatically learn exact server /sell prices from /sell GUI & /worth
+    public boolean serverShowsMultipliedWorth = false;// If DonutSMP displays already-multiplied Value in /sell, divide before saving base price
+
     // Alerts & overlays
     public boolean highlightAhSlots = true;
     public boolean showAhSidePanel = true;
@@ -129,6 +136,8 @@ public class FlipperConfig {
         ahTaxPercent = Math.clamp(ahTaxPercent, 0.0, 25.0);
         minMarketSamples = Math.clamp(minMarketSamples, 1, 20);
         scamMultiplier = Math.clamp(scamMultiplier, 1.5, 25.0);
+        sellMultiplier = Math.clamp(sellMultiplier, 1.0, 5.0);
+        minSlashSellProfit = Math.max(1.0, minSlashSellProfit);
         backgroundOpacity = Math.clamp(backgroundOpacity, 55, 100);
     }
 

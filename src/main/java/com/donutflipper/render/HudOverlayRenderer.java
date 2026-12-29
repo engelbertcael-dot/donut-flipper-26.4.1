@@ -127,6 +127,12 @@ public final class HudOverlayRenderer {
                                 ? eval.scamReason()
                                 : ("DO NOT BUY — Listed " + PriceFormat.format(listing.totalPrice()));
                         UiDraw.drawClippedText(g, font, scamMsg, tx + 32, ty + 24, toastW - 40, ColorUtil.withAlpha(0xFF6B81, alpha));
+                    } else if (eval.isSlashSellProfit()) {
+                        String buyText = "Buy " + PriceFormat.format(listing.totalPrice()) + " → /sell";
+                        String profitText = PriceFormat.formatSigned(eval.slashSellProfit());
+                        g.text(font, buyText, tx + 32, ty + 24, ColorUtil.withAlpha(0x67E8F9, alpha), false);
+                        int pw = font.width(profitText);
+                        g.text(font, profitText, tx + toastW - pw - 8, ty + 24, ColorUtil.withAlpha(0x34D399, alpha), false);
                     } else {
                         String buyText = "Buy " + PriceFormat.format(listing.totalPrice());
                         String profitText = PriceFormat.formatSigned(eval.netProfit()) + String.format(Locale.US, " (+%.0f%%)", eval.roiPercent());

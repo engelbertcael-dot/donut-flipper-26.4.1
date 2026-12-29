@@ -64,9 +64,9 @@ public final class AuctionOverlayRenderer {
                 g.fill(sx + 12, sy + 5, sx + 14, sy + 6, ColorUtil.withAlpha(0xFF4D6D, 1.0f));
             } else if (eval.isBuyRecommended() && cfg.highlightAhSlots) {
                 int color = eval.tier().color;
-                boolean snipe = eval.tier() == FlipAnalyzer.DealTier.SNIPE;
-                float fillAlpha = snipe ? (0.30f * pulse) : 0.22f;
-                float borderAlpha = snipe ? (0.95f * pulse) : 0.85f;
+                boolean brightPulse = eval.isSlashSellProfit() || eval.tier() == FlipAnalyzer.DealTier.SNIPE;
+                float fillAlpha = brightPulse ? (0.30f * pulse) : 0.22f;
+                float borderAlpha = brightPulse ? (0.95f * pulse) : 0.85f;
 
                 g.fill(sx, sy, sx + 16, sy + 16, ColorUtil.withAlpha(color, fillAlpha));
                 g.outline(sx - 1, sy - 1, 18, 18, ColorUtil.withAlpha(color, borderAlpha));
@@ -162,8 +162,9 @@ public final class AuctionOverlayRenderer {
 
                 g.item(l.stack(), px + 11, ry + 7);
 
-                String title = l.displayName() + (l.count() > 1 ? " x" + l.count() : "");
-                UiDraw.drawClippedText(g, font, title, px + 31, ry + 4, panelW - 42, ColorUtil.withAlpha(theme.textPrimary, 1.0f));
+                String title = (eval.isSlashSellProfit() ? "[/SELL] " : "") + l.displayName() + (l.count() > 1 ? " x" + l.count() : "");
+                UiDraw.drawClippedText(g, font, title, px + 31, ry + 4, panelW - 42,
+                        ColorUtil.withAlpha(eval.isSlashSellProfit() ? 0x67E8F9 : theme.textPrimary, 1.0f));
 
                 String priceRow = PriceFormat.format(l.totalPrice()) + " → " + PriceFormat.formatSigned(eval.netProfit());
                 UiDraw.drawClippedText(g, font, priceRow, px + 31, ry + 16, panelW - 68, ColorUtil.withAlpha(0x34D399, 1.0f));
